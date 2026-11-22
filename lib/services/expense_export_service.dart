@@ -10,7 +10,7 @@ import 'package:path_provider/path_provider.dart';
 import 'package:excel/excel.dart' as excel_pkg;
 import 'package:share_plus/share_plus.dart';
 import 'package:intl/intl.dart';
-import '../Models/expense.dart';
+import '../models/expense.dart';
 
 class ExpenseExportService {
   /// Convert currency symbol to text code for PDF compatibility

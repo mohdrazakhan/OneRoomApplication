@@ -12,7 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import '../../services/subscription_service.dart';
 import '../../services/deep_link_service.dart';
 import 'package:flutter/services.dart';
-import '../../Models/room.dart';
+import '../../models/room.dart';
 import '../../services/firestore_service.dart';
 import '../../services/expense_export_service.dart';
 import 'expense_analytics_screen.dart';

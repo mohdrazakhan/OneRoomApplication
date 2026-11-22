@@ -10,7 +10,7 @@ import 'dart:io'
     show
         File; // Optional if needed for non-web specific logic, otherwise handled by XFile/CrossPlatform wrappers. keeping for now if used elsewhere but we aim to remove.
 
-import '../../Models/expense.dart';
+import '../../models/expense.dart';
 import '../../services/firestore_service.dart';
 
 enum SplitMethod { equal, percentage, exact }

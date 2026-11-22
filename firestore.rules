@@ -37,38 +37,40 @@ service cloud.firestore {
     
     // Users collection
     match /users/{userId} {
-      // Users can read their own profile
-      // AND authenticated users can read other users' profiles (for displaying names)
+      // Authenticated users can read profiles (for displaying names/avatars)
       allow read: if isSignedIn();
       
-      // Users can create and update their own profile
-      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      // Users can create their own profile, but cannot self-grant premium or admin privileges
+      allow create: if isSignedIn() && request.auth.uid == userId
+        && (!('subscriptionTier' in request.resource.data) || request.resource.data.subscriptionTier == 'free')
+        && (!('isPremium' in request.resource.data) || request.resource.data.isPremium == false)
+        && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false);
       
-      // No one can delete user profiles
+      // Users can update their own profile, but cannot elevate subscription/admin fields
+      allow update: if isSignedIn() && request.auth.uid == userId
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscriptionTier', 'isPremium', 'isAdmin']);
+      
+      // User accounts cannot be deleted directly via client
       allow delete: if false;
       
       // FCM tokens subcollection (for push notifications)
       match /tokens/{tokenId} {
-        // Users can read, create, update, and delete their own tokens
-        allow read, create, update, delete: if isSignedIn() && request.auth.uid == userId;
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
       
       // Personal Expenses subcollection (Personal Tracker)
       match /personal_expenses/{expenseId} {
-        // Users can full access their own personal expenses
-        allow read, create, update, delete: if isSignedIn() && request.auth.uid == userId;
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
 
       // Udhar Transactions subcollection (Debt Tracker)
       match /udhar_transactions/{udharId} {
-        // Users can full access their own transactions
-        allow read, create, update, delete: if isSignedIn() && request.auth.uid == userId;
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
 
       // Fixed Monthly Bills subcollection
       match /fixed_bills/{billId} {
-        // Users can full access their own bills
-        allow read, create, update, delete: if isSignedIn() && request.auth.uid == userId;
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
     }
     
@@ -79,20 +81,31 @@ service cloud.firestore {
                        request.auth.uid == request.resource.data.createdBy &&
                        request.auth.uid in request.resource.data.members;
       
-      // Anyone authenticated can read room data (needed for join functionality)
-      // This allows users to lookup a room before joining
-      allow read: if isSignedIn();
-      
-      // Members can update room (e.g., add new members)
-      // Also allow update if user is adding themselves to members array
-      allow update: if isSignedIn() && (
+      // Direct document lookup (join flow, deep links)
+      allow get: if isSignedIn();
+
+      // List query prevention:
+      // Members can list their rooms; non-members can only query by joinCode with a limit of 1
+      allow list: if isSignedIn() && (
         request.auth.uid in resource.data.members ||
-        (request.auth.uid in request.resource.data.members && 
-         request.resource.data.members.size() == resource.data.members.size() + 1)
+        (resource.data.joinCode != null && request.query.limit <= 1)
+      );
+      
+      // Room updates:
+      // - Existing members can update room details, but cannot change createdBy
+      // - Non-members joining: ONLY allowed to append themselves to members/memberUids without modifying createdBy
+      allow update: if isSignedIn() && (
+        (request.auth.uid in resource.data.members && request.resource.data.createdBy == resource.data.createdBy) ||
+        (
+          request.auth.uid in request.resource.data.members &&
+          request.resource.data.members.size() == resource.data.members.size() + 1 &&
+          request.resource.data.createdBy == resource.data.createdBy &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberUids'])
+        )
       );
       
       // Creator can delete anytime, or the final remaining member can delete
-      // so orphaned trips are permanently removed.
+      // so orphaned rooms are permanently removed.
       allow delete: if isSignedIn() && (
         request.auth.uid == resource.data.createdBy ||
         (
@@ -103,56 +116,37 @@ service cloud.firestore {
       
       // Expenses subcollection
       match /expenses/{expenseId} {
-        // Members can create expenses
-        allow create: if isMemberOfRoom(roomId);
+        allow read, create: if isMemberOfRoom(roomId);
         
-        // Members can read expenses
-        allow read: if isMemberOfRoom(roomId);
-        
-        // Members can update and delete their own expenses
-        allow update, delete: if isMemberOfRoom(roomId);
+        // Only the payer, expense creator, or room creator can edit or delete an expense
+        allow update, delete: if isMemberOfRoom(roomId) && (
+          request.auth.uid == resource.data.paidBy ||
+          request.auth.uid == resource.data.createdBy ||
+          isCreatorOfRoom(roomId)
+        );
       }
       
       // Task categories subcollection
       match /task_categories/{categoryId} {
-        // Members can create categories
-        allow create: if isMemberOfRoom(roomId);
-        
-        // Members can read categories
-        allow read: if isMemberOfRoom(roomId);
-        
-        // Members can update and delete categories
+        allow read, create: if isMemberOfRoom(roomId);
         allow update, delete: if isMemberOfRoom(roomId);
       }
       
       // Tasks subcollection
       match /tasks/{taskId} {
-        // Members can create tasks
-        allow create: if isMemberOfRoom(roomId);
-        
-        // Members can read tasks
-        allow read: if isMemberOfRoom(roomId);
-        
-        // Members can update and delete tasks
+        allow read, create: if isMemberOfRoom(roomId);
         allow update, delete: if isMemberOfRoom(roomId);
       }
 
       // Chats subcollection (room chat messages)
       match /chats/{messageId} {
-        // Members can read and create chat messages
-        allow read: if isMemberOfRoom(roomId);
-        allow create: if isMemberOfRoom(roomId);
+        allow read, create: if isMemberOfRoom(roomId);
 
-        // Members can update their own messages (for editing)
-        // Or update any message for poll voting, read receipts, or hiding
+        // Members can update poll voting, read receipts, message hiding, or their own messages
         allow update: if isMemberOfRoom(roomId) && (
-          // allow vote updates on polls
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pollOptions']) ||
-          // allow read receipts (adding to readBy array)
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']) ||
-          // allow hiding messages (adding to hiddenBy array)
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenBy']) ||
-          // allow edits only by the original sender (support legacy sender field names)
           request.auth.uid == resource.data.senderId ||
           request.auth.uid == resource.data.userId ||
           request.auth.uid == resource.data.uid ||
@@ -160,31 +154,32 @@ service cloud.firestore {
           request.auth.uid == resource.data.authorId
         );
 
-        // Temporarily allow any room member to delete any chat message
-        // to unblock message cleanup while we reconcile legacy data shapes.
-        // TODO: tighten to only author/recipient after data backfill.
-        allow delete: if isMemberOfRoom(roomId);
+        // Only the message sender or room creator can delete messages
+        allow delete: if isMemberOfRoom(roomId) && (
+          request.auth.uid == resource.data.senderId ||
+          request.auth.uid == resource.data.userId ||
+          request.auth.uid == resource.data.uid ||
+          request.auth.uid == resource.data.sentBy ||
+          request.auth.uid == resource.data.authorId ||
+          isCreatorOfRoom(roomId)
+        );
       }
 
       // Payments subcollection (cash settlements between members)
       match /payments/{paymentId} {
-        // Members can create payment records
-        allow create: if isMemberOfRoom(roomId);
-        
-        // Members can read payment history
-        allow read: if isMemberOfRoom(roomId);
-        
-        // Members can delete payments (in case of mistakes)
-        allow delete: if isMemberOfRoom(roomId);
-        
-        // Prevent updates to maintain payment integrity
+        allow read, create: if isMemberOfRoom(roomId);
+        // Only the payer, payment creator, or room creator can delete a payment record
+        allow delete: if isMemberOfRoom(roomId) && (
+          request.auth.uid == resource.data.payerId ||
+          request.auth.uid == resource.data.createdBy ||
+          isCreatorOfRoom(roomId)
+        );
         allow update: if false;
       }
 
       // Trip media subcollection (shared photos/videos)
       match /media/{mediaId} {
         allow read, create: if isMemberOfRoom(roomId);
-        // Only room creator can delete media
         allow delete: if isCreatorOfRoom(roomId);
         allow update: if false;
       }
@@ -197,34 +192,17 @@ service cloud.firestore {
 
       // Task instances subcollection (scheduled task occurrences)
       match /taskInstances/{instanceId} {
-        // Members can create task instances
         allow create: if isMemberOfRoom(roomId);
-        
-        // Read task instances
-        // - Members of the room can read
-        // - Additionally, allow the assigned user to read their own instances even if no longer a member
-        //   This prevents collectionGroup queries filtered by assignedTo from failing due to stale data
         allow read: if isMemberOfRoom(roomId) || (
           isSignedIn() && request.auth.uid == resource.data.assignedTo
         );
-        
-        // Members can update task instances (mark complete, swap assignments, etc.)
         allow update: if isMemberOfRoom(roomId);
-        
-        // Members can delete task instances
         allow delete: if isMemberOfRoom(roomId);
       }
 
-
-
       // Immutable Activity/Audit Log subcollection
-      // - Members of the room can read all audit events for transparency
-      // - Only members can CREATE new entries (app writes on add/edit/delete)
-      // - No one can UPDATE or DELETE existing audit entries (immutability)
       match /auditLog/{logId} {
-        allow read: if isMemberOfRoom(roomId);
-        allow create: if isMemberOfRoom(roomId);
-        // Allow creator/final member cleanup during permanent room deletion
+        allow read, create: if isMemberOfRoom(roomId);
         allow delete: if isCreatorOfRoom(roomId) || isFinalMemberOfRoom(roomId);
         allow update: if false;
       }
@@ -237,13 +215,11 @@ service cloud.firestore {
       }
     }
     
-    // Notifications collection (top-level, not a subcollection)
+    // Notifications collection (top-level)
     match /notifications/{notificationId} {
-      // Users can only read their own notifications
-      allow read: if isSignedIn() && request.auth.uid == resource.data.userId;
+      allow read, delete, update: if isSignedIn() && request.auth.uid == resource.data.userId;
       
-      // Any authenticated user can create notifications
-      // This allows the app to create notifications for other users
+      // Notifications can only be created by room members targeting valid room activity
       allow create: if isSignedIn() &&
                        request.resource.data.userId is string &&
                        request.resource.data.roomId is string &&
@@ -251,23 +227,12 @@ service cloud.firestore {
                        request.resource.data.title is string &&
                        request.resource.data.message is string &&
                        request.resource.data.isRead == false &&
-                       request.resource.data.createdAt is timestamp;
-      
-      // Users can only update their own notifications
-      // Prevents changing roomId, userId, type, etc.
-      allow update: if isSignedIn() && 
-                       request.auth.uid == resource.data.userId &&
-                       request.resource.data.userId == resource.data.userId &&
-                       request.resource.data.roomId == resource.data.roomId &&
-                       request.resource.data.type == resource.data.type;
-      
-      // Users can only delete their own notifications
-      allow delete: if isSignedIn() && request.auth.uid == resource.data.userId;
+                       request.resource.data.createdAt is timestamp &&
+                       isMemberOfRoom(request.resource.data.roomId);
     }
 
     // Bug reports collection (top-level)
     match /bug_reports/{reportId} {
-      // Allow authenticated users to create bug reports
       allow create: if isSignedIn() &&
         request.resource.data.title is string && request.resource.data.title.size() > 0 &&
         request.resource.data.description is string && request.resource.data.description.size() > 5 &&
@@ -276,10 +241,7 @@ service cloud.firestore {
         request.resource.data.attachments is list &&
         request.resource.data.createdAt is timestamp;
 
-      // Allow reporter to read their own reports
       allow read: if isSignedIn() && request.auth.uid == resource.data.userId;
-
-      // No updates or deletes by clients (immutable once submitted)
       allow update, delete: if false;
     }
   }

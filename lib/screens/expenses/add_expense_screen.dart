@@ -6,7 +6,7 @@ import '../../widgets/primary_button.dart';
 import '../../utils/validators.dart';
 import '../../utils/formatters.dart';
 import '../../constants.dart';
-import '../../Models/expense.dart';
+import '../../models/expense.dart';
 
 class AddExpenseScreen extends StatefulWidget {
   final String roomId;

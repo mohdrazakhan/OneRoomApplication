@@ -2,8 +2,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../../Models/expense.dart';
-import '../../Models/payment.dart';
+import '../../models/expense.dart';
+import '../../models/payment.dart';
 import '../../services/firestore_service.dart';
 import 'record_payment_screen.dart';
 

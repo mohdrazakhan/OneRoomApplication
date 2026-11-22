@@ -10,15 +10,15 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart' hide Task;
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart'; // For XFile
-import '../Models/expense.dart';
-import '../Models/personal_expense.dart';
-import '../Models/room_notification.dart';
-import '../Models/task.dart';
-import '../Models/udhar_transaction.dart';
-import '../Models/fixed_bill.dart';
-import '../Models/task_category.dart';
-import '../Models/trip.dart';
-import '../Models/trip_expense.dart';
+import '../models/expense.dart';
+import '../models/personal_expense.dart';
+import '../models/room_notification.dart';
+import '../models/task.dart';
+import '../models/udhar_transaction.dart';
+import '../models/fixed_bill.dart';
+import '../models/task_category.dart';
+import '../models/trip.dart';
+import '../models/trip_expense.dart';
 
 class FirestoreService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
@@ -440,12 +440,14 @@ class FirestoreService {
     required String createdBy,
   }) async {
     final doc = _rooms.doc();
+    final joinCode = await _generateUniqueTripJoinCode();
     await doc.set({
       'name': name,
       'createdBy': createdBy,
       'members': [createdBy],
       'memberUids': [createdBy],
       'createdAt': FieldValue.serverTimestamp(),
+      'joinCode': joinCode,
     });
     return doc.id;
   }

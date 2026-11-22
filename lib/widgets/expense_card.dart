@@ -1,6 +1,6 @@
 // lib/widgets/expense_card.dart
 import 'package:flutter/material.dart';
-import '../Models/expense.dart';
+import '../models/expense.dart';
 import '../utils/formatters.dart';
 import '../services/firestore_service.dart';
 

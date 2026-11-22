@@ -5,8 +5,8 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart'; // For XFile
-import '../Models/chat_message.dart';
-import '../Models/room_notification.dart';
+import '../models/chat_message.dart';
+import '../models/room_notification.dart';
 import 'notification_helper.dart';
 import 'firestore_service.dart';
 

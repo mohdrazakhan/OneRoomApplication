@@ -2,8 +2,8 @@
 // lib/screens/tasks/create_task_sheet.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../Models/task_category.dart';
-import '../../Models/task.dart';
+import '../../models/task_category.dart';
+import '../../models/task.dart';
 import '../../providers/tasks_provider.dart';
 import '../../providers/rooms_provider.dart';
 import '../../services/firestore_service.dart';
@@ -513,9 +513,8 @@ class _CreateTaskSheetState extends State<CreateTaskSheet> {
                           shrinkWrap: true,
                           physics: const NeverScrollableScrollPhysics(),
                           buildDefaultDragHandles: true,
-                          onReorder: (oldIndex, newIndex) {
+                          onReorderItem: (oldIndex, newIndex) {
                             setState(() {
-                              if (newIndex > oldIndex) newIndex -= 1;
                               final item = _selectedMembers.removeAt(oldIndex);
                               _selectedMembers.insert(newIndex, item);
                             });

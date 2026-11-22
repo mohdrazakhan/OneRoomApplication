@@ -1,4 +1,4 @@
-// lib/Models/expense.dart
+// lib/models/expense.dart
 // Firestore helper: rooms, expenses, users
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'payment.dart';

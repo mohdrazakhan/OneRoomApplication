@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../../Models/expense.dart';
+import '../../models/expense.dart';
 import '../../services/firestore_service.dart';
 import '../../widgets/safe_web_image.dart';
 import 'add_expense_sheet.dart';

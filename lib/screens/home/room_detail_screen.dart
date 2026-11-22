@@ -7,8 +7,8 @@ import '../../constants.dart';
 import '../../services/firestore_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/notification_service.dart';
-import '../../Models/room.dart';
-import '../../Models/user_profile.dart';
+import '../../models/room.dart';
+import '../../models/user_profile.dart';
 import '../expenses/expenses_list_screen.dart';
 
 class RoomDetailScreen extends StatefulWidget {

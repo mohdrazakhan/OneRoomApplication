@@ -5,7 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
-import '../../Models/personal_expense.dart';
+import '../../models/personal_expense.dart';
 import '../../services/export_service.dart';
 import 'all_personal_expenses_screen.dart';
 import 'add_personal_expense_sheet.dart';

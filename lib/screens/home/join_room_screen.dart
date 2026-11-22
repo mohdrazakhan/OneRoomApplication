@@ -55,7 +55,13 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
 
     try {
       final roomCode = _roomCodeController.text.trim();
-      final roomData = await _firestoreService.getRoomById(roomCode);
+      // Try lookup by direct room document ID first
+      var roomData = await _firestoreService.getRoomById(roomCode);
+
+      // If not found by ID, try lookup by 6-character joinCode
+      if (roomData == null && roomCode.isNotEmpty) {
+        roomData = await _firestoreService.findTripByJoinCode(roomCode);
+      }
 
       if (!mounted) return;
 

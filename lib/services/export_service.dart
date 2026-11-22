@@ -5,7 +5,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:pdf/pdf.dart' show PdfPageFormat;
 import 'package:excel/excel.dart';
 import 'package:share_plus/share_plus.dart';
-import '../Models/personal_expense.dart';
+import '../models/personal_expense.dart';
 
 class ExportService {
   Future<void> exportExpensesToPdf(List<PersonalExpense> expenses) async {

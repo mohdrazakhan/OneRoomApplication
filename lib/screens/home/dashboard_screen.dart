@@ -1231,12 +1231,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           child: ReorderableListView.builder(
             padding: const EdgeInsets.only(bottom: 180),
             itemCount: totalItems,
-            onReorder: (oldIndex, newIndex) {
+            onReorderItem: (oldIndex, newIndex) {
               setState(() {
-                if (oldIndex < newIndex) {
-                  newIndex -= 1;
-                }
-
                 if (oldIndex == _adInsertIndex) {
                   // Moving the ad
                   _adInsertIndex = newIndex;

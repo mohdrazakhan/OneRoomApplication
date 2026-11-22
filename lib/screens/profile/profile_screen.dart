@@ -6,7 +6,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/subscription_service.dart';
-import '../../Models/user_profile.dart';
+import '../../models/user_profile.dart';
 import '../../constants.dart';
 import 'edit_profile_dialogs.dart';
 import 'change_password_dialog.dart';

@@ -1,4 +1,4 @@
-// lib/Models/user_profile.dart
+// lib/models/user_profile.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class UserProfile {

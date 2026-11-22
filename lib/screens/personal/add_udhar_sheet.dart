@@ -6,7 +6,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../Models/udhar_transaction.dart';
+import '../../models/udhar_transaction.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 

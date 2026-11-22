@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../Models/expense.dart';
+import '../../models/expense.dart';
 import '../../services/firestore_service.dart';
 import '../../utils/formatters.dart';
 import 'add_expense_sheet.dart';

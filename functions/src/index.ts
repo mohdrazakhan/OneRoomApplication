@@ -380,14 +380,22 @@ export const dailyTaskReminders = functions.pubsub
 
 /**
  * Send a broadcast notification to all users
- * Can be called via HTTP or from Firebase Console
+ * Restricted strictly to authenticated admin users
  */
 export const sendBroadcastNotification = functions.https.onCall(
   async (data: { title: string; body: string; imageUrl?: string }, context) => {
-    // Optional: Restrict to admin users only
-    // if (!context.auth || !isAdmin(context.auth.uid)) {
-    //   throw new functions.https.HttpsError('permission-denied', 'Only admins can send broadcasts');
-    // }
+    if (!context.auth) {
+      throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated');
+    }
+
+    const callerUid = context.auth.uid;
+    const userDoc = await db.collection('users').doc(callerUid).get();
+    const userData = userDoc.data();
+    const isAdmin = Boolean(userData?.isAdmin || context.auth.token?.admin);
+
+    if (!isAdmin) {
+      throw new functions.https.HttpsError('permission-denied', 'Only administrators can send broadcasts');
+    }
 
     const { title, body, imageUrl } = data;
 
@@ -421,20 +429,32 @@ export const sendBroadcastNotification = functions.https.onCall(
     };
 
     await messaging.send(message);
-    console.log(`📢 Broadcast sent: "${title}"`);
+    console.log(`📢 Broadcast sent by ${callerUid}: "${title}"`);
     return { success: true, message: 'Broadcast sent to all users' };
   }
 );
 
 /**
  * Send notification to a specific room
+ * Restricted strictly to verified members of that room
  */
 export const sendRoomNotification = functions.https.onCall(
   async (data: { roomId: string; title: string; body: string }, context) => {
+    if (!context.auth) {
+      throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated');
+    }
+
     const { roomId, title, body } = data;
 
     if (!roomId || !title || !body) {
       throw new functions.https.HttpsError('invalid-argument', 'roomId, title, and body are required');
+    }
+
+    // Verify caller is an active member of this room
+    const roomDoc = await db.collection('rooms').doc(roomId).get();
+    const roomData = roomDoc.data();
+    if (!roomData || !Array.isArray(roomData.members) || !roomData.members.includes(context.auth.uid)) {
+      throw new functions.https.HttpsError('permission-denied', 'Only members of this room can send room notifications');
     }
 
     await sendToRoom(roomId, title, body, {
@@ -468,10 +488,15 @@ export const sendBroadcastHttp = functions.https.onRequest(async (req, res) => {
 
   const { title, body, secret } = req.body;
 
-  // Simple secret key protection (set this in Firebase environment config)
-  const expectedSecret = process.env.BROADCAST_SECRET || 'oneroom-broadcast-2024';
-  if (secret !== expectedSecret) {
-    res.status(403).send('Invalid secret');
+  // Secret must be configured in environment variables and match
+  const expectedSecret = process.env.BROADCAST_SECRET;
+  if (!expectedSecret || typeof expectedSecret !== 'string' || expectedSecret.length < 16) {
+    res.status(500).send('Server broadcast secret is not configured or insecure');
+    return;
+  }
+
+  if (!secret || secret !== expectedSecret) {
+    res.status(403).send('Invalid or unauthorized secret');
     return;
   }
 

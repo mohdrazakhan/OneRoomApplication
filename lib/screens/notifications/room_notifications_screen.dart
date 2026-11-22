@@ -1,8 +1,8 @@
 // lib/screens/notifications/room_notifications_screen.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../Models/room_notification.dart';
-import '../../Models/room.dart';
+import '../../models/room_notification.dart';
+import '../../models/room.dart';
 import '../../services/firestore_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../utils/formatters.dart';

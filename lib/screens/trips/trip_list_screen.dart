@@ -3,7 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 
-import '../../Models/room.dart';
+import '../../models/room.dart';
 import '../../services/firestore_service.dart';
 import '../../widgets/banner_ad_widget.dart';
 import '../../widgets/room_card.dart';

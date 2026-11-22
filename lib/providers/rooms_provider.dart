@@ -2,7 +2,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../Models/room.dart';
+import '../models/room.dart';
 import '../services/firestore_service.dart';
 
 class RoomsProvider extends ChangeNotifier {

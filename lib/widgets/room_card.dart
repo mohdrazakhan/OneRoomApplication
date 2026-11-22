@@ -2,13 +2,13 @@
 // lib/widgets/room_card.dart
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../Models/room.dart';
-import '../Models/expense.dart';
+import '../models/room.dart';
+import '../models/expense.dart';
 import '../services/firestore_service.dart';
 import '../utils/formatters.dart';
 import '../providers/auth_provider.dart';
 import '../screens/notifications/room_notifications_screen.dart';
-import '../Models/payment.dart';
+import '../models/payment.dart';
 import '../screens/expenses/balances_screen.dart';
 import '../screens/home/expense_analytics_screen.dart';
 import 'safe_web_image.dart';

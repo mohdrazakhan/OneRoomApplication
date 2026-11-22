@@ -4,7 +4,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
-import '../../Models/personal_expense.dart';
+import '../../models/personal_expense.dart';
 
 class AddPersonalExpenseSheet extends StatefulWidget {
   final PersonalExpense? expenseToEdit;

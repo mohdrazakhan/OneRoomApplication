@@ -4,8 +4,8 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart'; // Added for date formatting
 import '../../widgets/safe_web_image.dart';
 import '../../widgets/ad_banner_widget.dart';
-import '../../Models/room.dart';
-import '../../Models/expense.dart'; // Added for Expense model
+import '../../models/room.dart';
+import '../../models/expense.dart'; // Added for Expense model
 import '../../services/firestore_service.dart';
 
 class ExpenseAnalyticsScreen extends StatefulWidget {
