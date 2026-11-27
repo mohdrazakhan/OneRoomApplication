@@ -52,12 +52,17 @@ class AuthProvider extends ChangeNotifier {
         if (_disposed) return;
         firebaseUser = u;
         if (u != null) {
-          await _loadOrCreateUserProfile(u);
+          // Cache-first load so UI opens immediately without waiting on network
+          await _loadProfileFromCacheFast(u);
+          isLoading = false;
+          notifyListeners();
+          // Sync latest profile or create missing profile in background
+          unawaited(_loadOrCreateUserProfile(u));
         } else {
           profile = null;
+          isLoading = false;
+          notifyListeners();
         }
-        isLoading = false;
-        notifyListeners();
       },
       onError: (e) {
         if (_disposed) return;
@@ -68,10 +73,42 @@ class AuthProvider extends ChangeNotifier {
     );
   }
 
+  Future<void> _loadProfileFromCacheFast(User u) async {
+    try {
+      final cached = await _db
+          .collection('users')
+          .doc(u.uid)
+          .get(const GetOptions(source: Source.cache));
+      if (cached.exists) {
+        profile = UserProfile.fromDoc(cached);
+      }
+    } catch (_) {
+      // Cache miss is fine; background sync will fetch from server.
+    }
+  }
+
+  Future<DocumentSnapshot<Map<String, dynamic>>> _getDocCacheFallback(
+    DocumentReference<Map<String, dynamic>> docRef,
+  ) async {
+    try {
+      return await docRef.get().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      return await docRef.get(const GetOptions(source: Source.cache));
+    }
+  }
+
+  Future<void> _awaitOfflineFirst(Future<void> operation) async {
+    try {
+      await operation.timeout(const Duration(milliseconds: 400));
+    } on TimeoutException {
+      // Queued locally in Firestore persistence; will sync when online.
+    }
+  }
+
   Future<void> _loadOrCreateUserProfile(User u) async {
     try {
       final docRef = _db.collection('users').doc(u.uid);
-      final snap = await docRef.get();
+      final snap = await _getDocCacheFallback(docRef);
       if (snap.exists) {
         profile = UserProfile.fromDoc(snap);
 
@@ -82,10 +119,10 @@ class AuthProvider extends ChangeNotifier {
           debugPrint(
             '🔄 Updating missing displayName for ${u.uid}: ${u.displayName}',
           );
-          await docRef.update({
+          await _awaitOfflineFirst(docRef.update({
             'displayName': u.displayName,
             'updatedAt': FieldValue.serverTimestamp(),
-          });
+          }));
           profile = profile!.copyWith(displayName: u.displayName);
         }
       } else {
@@ -118,12 +155,13 @@ class AuthProvider extends ChangeNotifier {
         debugPrint(
           '📤 Saving profile to Firestore: ${newProfile.toMapForCreate()}',
         );
-        await docRef.set(newProfile.toMapForCreate());
+        await _awaitOfflineFirst(docRef.set(newProfile.toMapForCreate()));
         profile = newProfile;
         debugPrint(
           '✅ Profile created successfully with displayName: "${profile?.displayName}"',
         );
       }
+      if (!_disposed) notifyListeners();
     } catch (e) {
       error = 'Failed to load/create profile: $e';
       debugPrint('❌ Error in _loadOrCreateUserProfile: $e');
@@ -232,7 +270,9 @@ class AuthProvider extends ChangeNotifier {
     isLoading = true;
     notifyListeners();
     try {
-      final snap = await _db.collection('users').doc(firebaseUser!.uid).get();
+      final snap = await _getDocCacheFallback(
+        _db.collection('users').doc(firebaseUser!.uid),
+      );
       if (snap.exists) profile = UserProfile.fromDoc(snap);
     } catch (e) {
       error = e.toString();
@@ -248,10 +288,18 @@ class AuthProvider extends ChangeNotifier {
     isLoading = true;
     notifyListeners();
     try {
-      await firebaseUser!.updateDisplayName(name);
-      await _db.collection('users').doc(firebaseUser!.uid).update({
-        'displayName': name,
-      });
+      try {
+        await firebaseUser!.updateDisplayName(name).timeout(
+          const Duration(seconds: 2),
+        );
+      } catch (_) {
+        // Offline or slow network; Firestore update is queued locally.
+      }
+      await _awaitOfflineFirst(
+        _db.collection('users').doc(firebaseUser!.uid).update({
+          'displayName': name,
+        }),
+      );
       profile = profile?.copyWith(displayName: name) ?? profile;
     } catch (e) {
       error = e.toString();

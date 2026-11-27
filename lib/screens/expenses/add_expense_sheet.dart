@@ -108,19 +108,14 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
       // Load Guests
       final guestsMap = room['guests'] as Map<String, dynamic>?;
       final guestUids = <String>[];
-      final settings = room['settings'] as Map<String, dynamic>?;
-      final isTripRoom =
-          (settings?['isTrip'] == true) || (room['isTrip'] == true);
 
       if (guestsMap != null) {
         guestsMap.forEach((guestId, data) {
           if (data['isActive'] == true) {
             final name = data['name'] ?? 'Guest';
 
-            // Check if guest should be shown:
-            // 1. Only include if editing an expense where guest is already involved
-            // 2. Otherwise don't show by default (user must add them manually)
-            bool keep = isTripRoom;
+            // Only include if editing an expense where guest is already involved
+            bool keep = false;
 
             if (widget.expense != null) {
               final e = widget.expense!;

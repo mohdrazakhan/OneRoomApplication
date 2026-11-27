@@ -60,7 +60,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
 
       // If not found by ID, try lookup by 6-character joinCode
       if (roomData == null && roomCode.isNotEmpty) {
-        roomData = await _firestoreService.findTripByJoinCode(roomCode);
+        roomData = await _firestoreService.findRoomByJoinCode(roomCode);
       }
 
       if (!mounted) return;

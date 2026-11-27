@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'dart:ui' as ui;
 import 'package:provider/provider.dart';
 
@@ -9,6 +10,7 @@ import '../../providers/auth_provider.dart';
 import '../../widgets/room_card.dart';
 import '../../services/subscription_service.dart';
 import '../../services/firestore_service.dart';
+import '../../models/room_notification.dart';
 
 import '../expenses/expenses_list_screen.dart';
 import '../tasks/tasks_home_screen.dart';
@@ -23,8 +25,9 @@ import '../chat/chat_screen.dart';
 import 'all_members_screen.dart';
 import '../../widgets/premium_avatar_wrapper.dart';
 import '../personal/personal_expenses_list_screen.dart';
-import '../trips/trip_list_screen.dart';
 import '../../widgets/ad_banner_widget.dart';
+import '../community/community_hub_screen.dart';
+import '../../services/community_service.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -41,6 +44,335 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() {
       _showRoomOptions = !_showRoomOptions;
     });
+  }
+
+  Future<void> _showComingSoonDialog() async {
+    final colorScheme = Theme.of(context).colorScheme;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+        contentPadding: const EdgeInsets.fromLTRB(24, 28, 24, 20),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(16),
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  colors: [
+                    colorScheme.primary.withValues(alpha: 0.15),
+                    colorScheme.secondary.withValues(alpha: 0.15),
+                  ],
+                ),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(
+                Icons.auto_awesome_rounded,
+                size: 36,
+                color: colorScheme.primary,
+              ),
+            ),
+            const SizedBox(height: 16),
+            const Text(
+              'New Feature Coming Soon!',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'We are working on something exciting for this space. Stay tuned!',
+              textAlign: TextAlign.center,
+              style: TextStyle(
+                fontSize: 14,
+                color: Colors.grey[600],
+                height: 1.4,
+              ),
+            ),
+            const SizedBox(height: 20),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                onPressed: () => Navigator.pop(ctx),
+                style: FilledButton.styleFrom(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                ),
+                child: const Text('Got it'),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNotificationBell(String? uid) {
+    final firestoreService = FirestoreService();
+
+    Widget buildBellButton(bool hasUnread) {
+      return Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: uid == null ? null : () => _showNotificationsSheet(uid),
+          customBorder: const CircleBorder(),
+          child: Container(
+            width: 48,
+            height: 48,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              shape: BoxShape.circle,
+              boxShadow: [
+                BoxShadow(
+                  color: Colors.black.withValues(alpha: 0.06),
+                  blurRadius: 12,
+                  offset: const Offset(0, 4),
+                ),
+              ],
+            ),
+            child: Center(
+              child: Stack(
+                clipBehavior: Clip.none,
+                children: [
+                  const Icon(
+                    Icons.notifications_none_rounded,
+                    size: 24,
+                    color: Color(0xFF334155),
+                  ),
+                  if (hasUnread)
+                    Positioned(
+                      top: -1,
+                      right: -1,
+                      child: Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFEF4444),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white, width: 1.5),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (uid == null) return buildBellButton(false);
+
+    return StreamBuilder<int>(
+      stream: firestoreService.getUserUnreadNotificationCount(uid),
+      builder: (context, snapshot) {
+        final unreadCount = snapshot.data ?? 0;
+        return buildBellButton(unreadCount > 0);
+      },
+    );
+  }
+
+  Future<void> _showNotificationsSheet(String uid) async {
+    final firestoreService = FirestoreService();
+    final colorScheme = Theme.of(context).colorScheme;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return DraggableScrollableSheet(
+          initialChildSize: 0.6,
+          minChildSize: 0.35,
+          maxChildSize: 0.85,
+          expand: false,
+          builder: (context, scrollController) {
+            return Container(
+              decoration: BoxDecoration(
+                color: colorScheme.surface,
+                borderRadius: const BorderRadius.vertical(
+                  top: Radius.circular(24),
+                ),
+              ),
+              child: Column(
+                children: [
+                  const SizedBox(height: 10),
+                  Container(
+                    width: 40,
+                    height: 4,
+                    decoration: BoxDecoration(
+                      color: Colors.grey[300],
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        const Text(
+                          'Notifications',
+                          style: TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                        TextButton(
+                          onPressed: () =>
+                              firestoreService.markAllUserNotificationsAsRead(uid),
+                          child: const Text('Mark all read'),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const Divider(height: 1),
+                  Expanded(
+                    child: StreamBuilder<List<RoomNotification>>(
+                      stream: firestoreService.getUserNotificationsStream(uid),
+                      builder: (context, snapshot) {
+                        if (snapshot.connectionState ==
+                            ConnectionState.waiting) {
+                          return const Center(
+                            child: CircularProgressIndicator(),
+                          );
+                        }
+                        final items = snapshot.data ?? [];
+                        if (items.isEmpty) {
+                          return Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.notifications_none_rounded,
+                                  size: 48,
+                                  color: Colors.grey[400],
+                                ),
+                                const SizedBox(height: 10),
+                                Text(
+                                  'No notifications yet',
+                                  style: TextStyle(
+                                    color: Colors.grey[600],
+                                    fontSize: 15,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          );
+                        }
+                        return ListView.separated(
+                          controller: scrollController,
+                          padding: const EdgeInsets.symmetric(vertical: 8),
+                          itemCount: items.length,
+                          separatorBuilder: (_, __) =>
+                              const Divider(height: 1, indent: 68),
+                          itemBuilder: (context, index) {
+                            final item = items[index];
+                            return ListTile(
+                              onTap: () {
+                                if (!item.isRead) {
+                                  firestoreService
+                                      .markNotificationAsRead(item.id);
+                                }
+                              },
+                              leading: CircleAvatar(
+                                backgroundColor: item.isRead
+                                    ? Colors.grey.withValues(alpha: 0.12)
+                                    : colorScheme.primary.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                child: Icon(
+                                  Icons.notifications_rounded,
+                                  size: 20,
+                                  color: item.isRead
+                                      ? Colors.grey
+                                      : colorScheme.primary,
+                                ),
+                              ),
+                              title: Text(
+                                item.title,
+                                style: TextStyle(
+                                  fontWeight: item.isRead
+                                      ? FontWeight.w500
+                                      : FontWeight.bold,
+                                  fontSize: 14,
+                                ),
+                              ),
+                              subtitle: Text(
+                                item.message,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: Colors.grey[600],
+                                  fontSize: 13,
+                                ),
+                              ),
+                              trailing: item.isRead
+                                  ? null
+                                  : Container(
+                                      width: 8,
+                                      height: 8,
+                                      decoration: BoxDecoration(
+                                        color: colorScheme.primary,
+                                        shape: BoxShape.circle,
+                                      ),
+                                    ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Future<void> _openCommunityPool() async {
+    try {
+      final authProvider = Provider.of<AuthProvider>(context, listen: false);
+      final user = authProvider.firebaseUser ??
+          FirebaseAuth.instance.currentUser;
+
+      if (user == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('Please log in to enter the Lounge')),
+          );
+        }
+        return;
+      }
+
+      final communityService = CommunityService();
+      // Automatically add/ensure user is in global pool with their profile
+      final profile = await communityService.getOrCreateProfile(
+        uid: user.uid,
+        displayName: authProvider.profile?.displayName ??
+            user.displayName ??
+            'Roomie',
+        avatarUrl: authProvider.profile?.photoUrl ?? user.photoURL,
+      );
+
+      if (!mounted) return;
+
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => CommunityHubScreen(userProfile: profile),
+        ),
+      );
+    } catch (e) {
+      debugPrint('Error in _openCommunityPool: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Error opening Lounge: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _showMoreOptionsSheet() async {
@@ -292,7 +624,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                               ],
                             ),
-                            PopupMenuButton<String>(
+                            Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildNotificationBell(user?.uid),
+                                const SizedBox(width: 12),
+                                PopupMenuButton<String>(
                               onSelected: (value) async {
                                 if (value == 'logout') {
                                   try {
@@ -451,6 +788,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                               ),
                             ),
+                              ],
+                            ),
                           ],
                         ),
                         const SizedBox(height: 24),
@@ -554,19 +893,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         onTap: _toggleRoomOptions,
                       ),
 
-                      // 2. Trip Planner
+                      // 2. Coming Soon
                       _buildNavItem(
                         context,
-                        icon: Icons.flight_takeoff_rounded,
-                        tooltip: 'Trips',
-                        onTap: () {
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => const TripListScreen(),
-                            ),
-                          );
-                        },
+                        icon: Icons.auto_awesome_rounded,
+                        tooltip: 'Coming Soon',
+                        onTap: _showComingSoonDialog,
                       ),
 
                       // 3. Center: Personal Expenses (Prominent)
@@ -603,22 +935,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                       ),
 
-                      // 4. Dummy
+                      // 4. One Community
                       _buildNavItem(
                         context,
-                        icon: Icons.star_border_rounded,
-                        tooltip: 'Saved',
-                        onTap: () {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(content: Text('Coming Soon')),
-                          );
-                        },
+                        icon: Icons.groups_rounded,
+                        tooltip: 'One Community',
+                        badgeText: 'NEW',
+                        onTap: _openCommunityPool,
                       ),
 
-                      // 5. Dummy
+                      // 5. More
                       _buildNavItem(
                         context,
-                        icon: Icons.more_horiz_rounded,
+                        icon: Icons.grid_view_rounded,
                         tooltip: 'More',
                         onTap: _showMoreOptionsSheet,
                       ),
@@ -854,15 +1183,59 @@ class _DashboardScreenState extends State<DashboardScreen> {
     required IconData icon,
     required VoidCallback onTap,
     String? tooltip,
+    String? badgeText,
   }) {
+    final colorScheme = Theme.of(context).colorScheme;
+    final iconWidget = Icon(
+      icon,
+      color: colorScheme.onSurfaceVariant,
+      size: 26,
+    );
+
     return IconButton(
       onPressed: onTap,
       tooltip: tooltip,
-      icon: Icon(
-        icon,
-        color: Theme.of(context).colorScheme.onSurfaceVariant,
-        size: 26,
-      ),
+      icon: badgeText == null
+          ? iconWidget
+          : Stack(
+              clipBehavior: Clip.none,
+              children: [
+                iconWidget,
+                Positioned(
+                  top: -6,
+                  right: -12,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [colorScheme.primary, colorScheme.secondary],
+                      ),
+                      borderRadius: BorderRadius.circular(8),
+                      boxShadow: [
+                        BoxShadow(
+                          color: colorScheme.primary.withValues(alpha: 0.35),
+                          blurRadius: 4,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
+                    ),
+                    child: Text(
+                      badgeText,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 8.5,
+                        fontWeight: FontWeight.w800,
+                        letterSpacing: 0.4,
+                        height: 1.1,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
     );
   }
 
@@ -977,61 +1350,92 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   Widget _buildEmptyState(BuildContext context) {
-    return SingleChildScrollView(
-      padding: const EdgeInsets.all(32.0),
+    final colorScheme = Theme.of(context).colorScheme;
+    final bottomInset = MediaQuery.paddingOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.fromLTRB(20, 12, 20, bottomInset + 108),
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
         children: [
+          // Welcome Hero
           Container(
-            padding: const EdgeInsets.all(32),
+            padding: const EdgeInsets.all(18),
             decoration: BoxDecoration(
               gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
                 colors: [
-                  Theme.of(context).colorScheme.primary.withValues(alpha: 0.1),
-                  Theme.of(
-                    context,
-                  ).colorScheme.secondary.withValues(alpha: 0.1),
+                  colorScheme.primary.withValues(alpha: 0.14),
+                  colorScheme.secondary.withValues(alpha: 0.14),
                 ],
               ),
               shape: BoxShape.circle,
+              border: Border.all(
+                color: colorScheme.primary.withValues(alpha: 0.18),
+                width: 1.5,
+              ),
             ),
             child: Icon(
               Icons.home_work_rounded,
-              size: 80,
-              color: Theme.of(context).colorScheme.primary,
+              size: 40,
+              color: colorScheme.primary,
             ),
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 14),
           Text(
             'Welcome to One Room!',
-            style: Theme.of(
-              context,
-            ).textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.bold),
+            textAlign: TextAlign.center,
+            style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                  fontWeight: FontWeight.bold,
+                  letterSpacing: -0.3,
+                ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 6),
           Text(
-            'Get started by creating a new room or\njoining an existing one',
+            'Create a space for your roommates or\njoin an existing room with a code.',
             textAlign: TextAlign.center,
             style: TextStyle(
               color: Colors.grey[600],
-              fontSize: 16,
-              height: 1.5,
+              fontSize: 14,
+              height: 1.4,
             ),
           ),
-          const SizedBox(height: 40),
+          const SizedBox(height: 14),
 
-          // Option Cards
-          _buildOptionCard(
+          // Compact feature highlights
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            alignment: WrapAlignment.center,
+            children: [
+              _buildFeatureChip(
+                context,
+                Icons.receipt_long_rounded,
+                'Split Expenses',
+              ),
+              _buildFeatureChip(
+                context,
+                Icons.task_alt_rounded,
+                'Shared Tasks',
+              ),
+              _buildFeatureChip(
+                context,
+                Icons.sync_rounded,
+                'Real-time Sync',
+              ),
+            ],
+          ),
+          const SizedBox(height: 22),
+
+          // Primary Action: Create New Room
+          _buildActionCard(
             context,
             icon: Icons.add_circle_rounded,
-            color: Theme.of(context).colorScheme.primary,
+            color: colorScheme.primary,
             title: 'Create New Room',
-            description: 'Start fresh and invite your roommates to join',
-            features: [
-              'You\'ll be the room admin',
-              'Get a shareable room code',
-              'Invite unlimited members',
-            ],
+            subtitle: 'Start fresh & get a shareable room code',
+            isPrimary: true,
             onTap: () {
               Navigator.push(
                 context,
@@ -1039,39 +1443,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
               );
             },
           ),
+          const SizedBox(height: 12),
 
-          const SizedBox(height: 20),
-
-          Row(
-            children: [
-              Expanded(child: Divider(color: Colors.grey[300])),
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Text(
-                  'OR',
-                  style: TextStyle(
-                    color: Colors.grey[600],
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-              ),
-              Expanded(child: Divider(color: Colors.grey[300])),
-            ],
-          ),
-
-          const SizedBox(height: 20),
-
-          _buildOptionCard(
+          // Secondary Action: Join Existing Room
+          _buildActionCard(
             context,
             icon: Icons.group_add_rounded,
-            color: Theme.of(context).colorScheme.secondary,
+            color: colorScheme.secondary,
             title: 'Join Existing Room',
-            description: 'Enter a room code to join your roommates',
-            features: [
-              'Sync all data instantly',
-              'Collaborate in real-time',
-              'Share expenses & tasks',
-            ],
+            subtitle: 'Enter a room code to sync with roommates',
+            isPrimary: false,
             onTap: () {
               Navigator.push(
                 context,
@@ -1084,102 +1465,128 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildOptionCard(
+  Widget _buildFeatureChip(BuildContext context, IconData icon, String label) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: primary.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(20),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: primary),
+          const SizedBox(width: 5),
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: primary,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildActionCard(
     BuildContext context, {
     required IconData icon,
     required Color color,
     required String title,
-    required String description,
-    required List<String> features,
+    required String subtitle,
+    required bool isPrimary,
     required VoidCallback onTap,
   }) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(20),
-      child: Container(
-        padding: const EdgeInsets.all(24),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: color.withValues(alpha: 0.3), width: 2),
-          boxShadow: [
-            BoxShadow(
-              color: color.withValues(alpha: 0.1),
-              blurRadius: 20,
-              offset: const Offset(0, 10),
-            ),
-          ],
-        ),
-        child: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [color, color.withValues(alpha: 0.8)],
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(20),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+          decoration: BoxDecoration(
+            color: isPrimary ? null : Colors.white,
+            gradient: isPrimary
+                ? LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [color, color.withValues(alpha: 0.85)],
+                  )
+                : null,
+            borderRadius: BorderRadius.circular(20),
+            border: isPrimary
+                ? null
+                : Border.all(color: color.withValues(alpha: 0.28), width: 1.5),
+            boxShadow: [
+              BoxShadow(
+                color: color.withValues(alpha: isPrimary ? 0.25 : 0.08),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: isPrimary
+                      ? Colors.white.withValues(alpha: 0.2)
+                      : color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
-                borderRadius: BorderRadius.circular(16),
+                child: Icon(
+                  icon,
+                  size: 26,
+                  color: isPrimary ? Colors.white : color,
+                ),
               ),
-              child: Icon(icon, size: 40, color: Colors.white),
-            ),
-            const SizedBox(height: 16),
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: 20,
-                fontWeight: FontWeight.bold,
-                color: color,
-              ),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              description,
-              style: TextStyle(color: Colors.grey[600], fontSize: 14),
-              textAlign: TextAlign.center,
-            ),
-            const SizedBox(height: 20),
-            ...features.map(
-              (feature) => Padding(
-                padding: const EdgeInsets.only(bottom: 8),
-                child: Row(
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(Icons.check_circle_rounded, size: 20, color: color),
-                    const SizedBox(width: 12),
-                    Expanded(
-                      child: Text(
-                        feature,
-                        style: TextStyle(color: Colors.grey[700], fontSize: 14),
+                    Text(
+                      title,
+                      style: TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.bold,
+                        color: isPrimary ? Colors.white : color,
+                      ),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: isPrimary
+                            ? Colors.white.withValues(alpha: 0.88)
+                            : Colors.grey[600],
                       ),
                     ),
                   ],
                 ),
               ),
-            ),
-            const SizedBox(height: 16),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
-              decoration: BoxDecoration(
-                color: color.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(12),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.all(8),
+                decoration: BoxDecoration(
+                  color: isPrimary
+                      ? Colors.white.withValues(alpha: 0.2)
+                      : color.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(
+                  Icons.arrow_forward_rounded,
+                  size: 18,
+                  color: isPrimary ? Colors.white : color,
+                ),
               ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(
-                    'Get Started',
-                    style: TextStyle(
-                      color: color,
-                      fontWeight: FontWeight.bold,
-                      fontSize: 16,
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  Icon(Icons.arrow_forward_rounded, color: color, size: 20),
-                ],
-              ),
-            ),
-          ],
+            ],
+          ),
         ),
       ),
     );

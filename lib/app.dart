@@ -237,16 +237,15 @@ class _AuthWrapperState extends State<AuthWrapper> {
         SchedulerBinding.instance.addPostFrameCallback((_) {
           roomsProvider.startListening(uid);
 
-          // Initialize Subscription Service to check validity/expiry
-          Provider.of<SubscriptionService>(context, listen: false).init(uid);
-
-          // Setup notifications
-          NotificationService().saveTokenForCurrentUser();
-          NotificationService().initialize();
-          NavigationService().processPendingNotification();
-
-          // Initialize deep linking for room invitations
-          DeepLinkService().initialize(context);
+          // Defer non-blocking startup services slightly so first dashboard frame renders immediately
+          Future.delayed(const Duration(milliseconds: 300), () {
+            if (!mounted) return;
+            Provider.of<SubscriptionService>(context, listen: false).init(uid);
+            NotificationService().saveTokenForCurrentUser();
+            NotificationService().initialize();
+            NavigationService().processPendingNotification();
+            DeepLinkService().initialize(context);
+          });
         });
       }
     } else if (uid == null && _initializedForUid != null) {

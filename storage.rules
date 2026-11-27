@@ -69,6 +69,15 @@ service firebase.storage {
       allow read, write: if isSignedIn() && request.auth.uid == userId
                          && (request.resource == null || request.resource.size < 30 * 1024 * 1024);
     }
+
+    // Community direct chat media (images & videos between chat members)
+    match /community_direct_chats/{chatId}/{allFiles=**} {
+      allow read: if isSignedIn() &&
+        request.auth.uid in firestore.get(/databases/(default)/documents/community_direct_chats/$(chatId)).data.memberUids;
+      allow write: if isSignedIn() &&
+        request.auth.uid in firestore.get(/databases/(default)/documents/community_direct_chats/$(chatId)).data.memberUids &&
+        (request.resource == null || (request.resource.size < 50 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'))));
+    }
     
     // Default deny all other paths
     match /{allPaths=**} {

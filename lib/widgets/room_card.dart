@@ -1,9 +1,13 @@
 // ignore_for_file: avoid_print
 // lib/widgets/room_card.dart
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:share_plus/share_plus.dart';
 import '../models/room.dart';
 import '../models/expense.dart';
+import '../services/deep_link_service.dart';
 import '../services/firestore_service.dart';
 import '../utils/formatters.dart';
 import '../providers/auth_provider.dart';
@@ -19,6 +23,7 @@ class RoomCard extends StatelessWidget {
   final VoidCallback? onTasksTap;
   final VoidCallback? onChatTap;
   final VoidCallback? onMorePressed;
+  final VoidCallback? onAddUserPressed;
   final VoidCallback? onFolderTap;
   final bool showTasksAction;
   final bool showSettingsAction;
@@ -33,6 +38,7 @@ class RoomCard extends StatelessWidget {
     this.onTasksTap,
     this.onChatTap,
     this.onMorePressed,
+    this.onAddUserPressed,
     this.onFolderTap,
     this.showTasksAction = true,
     this.showSettingsAction = true,
@@ -180,8 +186,23 @@ class RoomCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                        // Notification icon with badge
-                        _NotificationBadge(roomId: room.id),
+                        // Notification and Settings icons side-by-side
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _NotificationBadge(roomId: room.id),
+                            if (showSettingsAction &&
+                                onMorePressed != null) ...[
+                              const SizedBox(width: 8),
+                              _buildTopIconButton(
+                                context,
+                                icon: Icons.settings_rounded,
+                                tooltip: 'Room Settings',
+                                onPressed: onMorePressed!,
+                              ),
+                            ],
+                          ],
+                        ),
                       ],
                     ),
                     const SizedBox(height: 16),
@@ -265,15 +286,14 @@ class RoomCard extends StatelessWidget {
                                 onPressed: onFolderTap,
                               ),
                             ],
-                            if (showSettingsAction &&
-                                onMorePressed != null) ...[
-                              SizedBox(width: spacing),
-                              _buildIconOnlyButton(
-                                context,
-                                icon: Icons.settings_rounded,
-                                onPressed: onMorePressed,
-                              ),
-                            ],
+                            SizedBox(width: spacing),
+                            _buildIconOnlyButton(
+                              context,
+                              icon: Icons.person_add_rounded,
+                              onPressed:
+                                  onAddUserPressed ??
+                                  () => _showInviteSheet(context),
+                            ),
                           ],
                         );
                       },
@@ -398,6 +418,135 @@ class RoomCard extends StatelessWidget {
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildTopIconButton(
+    BuildContext context, {
+    required IconData icon,
+    required VoidCallback onPressed,
+    String? tooltip,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Tooltip(
+      message: tooltip ?? '',
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: primary.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, size: 24, color: primary),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showInviteSheet(BuildContext context) async {
+    final colorScheme = Theme.of(context).colorScheme;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Container(
+            margin: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(24, 14, 24, 24),
+            decoration: BoxDecoration(
+              color: colorScheme.surface,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.person_add_rounded, color: colorScheme.primary),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Invite to ${room.name}',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                QrImageView(
+                  data: DeepLinkService().createRoomInviteLink(room.id),
+                  version: QrVersions.auto,
+                  size: 140,
+                  backgroundColor: Colors.white,
+                ),
+                const SizedBox(height: 12),
+                SelectableText(
+                  room.id,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: room.id));
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Room code copied to clipboard!'),
+                              backgroundColor: Colors.green,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.content_copy_rounded, size: 18),
+                        label: const Text('Copy Code'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          final message =
+                              'Join my room "${room.name}" on One Room app!\n\n'
+                              'Room Code: ${room.id}\n\n'
+                              'Use this code to join and sync all our tasks and expenses.';
+                          Share.share(
+                            message,
+                            subject: 'Join my One Room group!',
+                          );
+                        },
+                        icon: const Icon(Icons.share_rounded, size: 18),
+                        label: const Text('Share'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
     );
   }
 

@@ -154,6 +154,77 @@ export const onChatCreated = functions.firestore
     });
   });
 
+// COMMUNITY: on new direct message in Friends section -> notify recipient with custom message tone
+export const onDirectMessageCreated = functions.firestore
+  .document('community_direct_chats/{chatId}/messages/{messageId}')
+  .onCreate(async (snap: admin.firestore.DocumentSnapshot, ctx: functions.EventContext) => {
+    const chatId = ctx.params.chatId as string;
+    const data = snap.data() as Record<string, any>;
+    const senderUid = (data.senderUid as string) || '';
+    const text = data.text && String(data.text).trim().length > 0
+      ? String(data.text).trim().slice(0, 150)
+      : (data.mediaType === 'video'
+          ? '🎥 Sent a video'
+          : (data.mediaUrl ? '📷 Sent a photo' : 'Sent a message'));
+
+    // Retrieve chat thread details to find the recipient
+    const chatDoc = await db.collection('community_direct_chats').doc(chatId).get();
+    const chatData = chatDoc.data();
+    if (!chatData || !Array.isArray(chatData.memberUids)) return;
+
+    const recipientUid = chatData.memberUids.find((uid: string) => uid !== senderUid);
+    if (!recipientUid) return;
+
+    const senderName = chatData.memberNames?.[senderUid] || 'Roomie';
+    const senderGender = chatData.memberGenders?.[senderUid] || 'unspecified';
+    const senderAvatar = chatData.memberAvatars?.[senderUid] || null;
+
+    // Fetch recipient tokens
+    const tokens = await getUserTokens(recipientUid);
+    if (!tokens.length) return;
+
+    // Send push notification with custom channel and sound
+    const chunks: string[][] = [];
+    const size = 500;
+    for (let i = 0; i < tokens.length; i += size) chunks.push(tokens.slice(i, i + size));
+
+    for (const chunk of chunks) {
+      if (!chunk.length) continue;
+      const message: admin.messaging.MulticastMessage = {
+        tokens: chunk,
+        notification: {
+          title: `💬 ${senderName}`,
+          body: text,
+        },
+        data: {
+          type: 'direct_chat',
+          chatId,
+          senderUid,
+          senderName,
+          senderGender,
+          senderAvatar: senderAvatar || '',
+          screen: 'direct_chat',
+        },
+        android: {
+          priority: 'high',
+          notification: {
+            channelId: 'community_chat_channel',
+            sound: 'message_tone',
+          },
+        },
+        apns: {
+          payload: {
+            aps: {
+              sound: 'message_tone.wav',
+            },
+          },
+        },
+      };
+      await messaging.sendEachForMulticast(message);
+    }
+    console.log(`💬 Direct message notification sent from ${senderName} to ${recipientUid}`);
+  });
+
 // EXPENSES: on create/update/delete -> notify room members except the one who made the change
 export const onExpenseCreated = functions.firestore
   .document('rooms/{roomId}/expenses/{expenseId}')
