@@ -637,14 +637,18 @@ class _EnhancedRoomSettingsScreenState
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Text(
-                _roomName,
-                style: const TextStyle(
-                  color: Colors.white,
-                  fontSize: 28,
-                  fontWeight: FontWeight.bold,
+              Flexible(
+                child: Text(
+                  _roomName,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 28,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  textAlign: TextAlign.center,
                 ),
-                textAlign: TextAlign.center,
               ),
               const SizedBox(width: 8),
               if (widget.room.createdBy ==
@@ -827,35 +831,40 @@ class _EnhancedRoomSettingsScreenState
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.all(20),
-            child: Text(
-              'Room Settings',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(20),
+              child: Text(
+                'Room Settings',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
             ),
-          ),
-          const Divider(height: 1),
+            const Divider(height: 1),
 
-          ListTile(
-            leading: const Icon(Icons.edit),
-            title: const Text('Change Room Name'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _changeRoomName,
-          ),
+            ListTile(
+              leading: const Icon(Icons.edit),
+              title: const Text('Change Room Name'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _changeRoomName,
+            ),
 
-          const Divider(height: 1),
+            const Divider(height: 1),
 
-          ListTile(
-            leading: const Icon(Icons.attach_money),
-            title: const Text('Change Currency'),
-            subtitle: Text('Current: ${widget.room.currency}'),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: _changeCurrency,
-          ),
-        ],
+            ListTile(
+              leading: const Icon(Icons.attach_money),
+              title: const Text('Change Currency'),
+              subtitle: Text('Current: ${widget.room.currency}'),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: _changeCurrency,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -873,36 +882,41 @@ class _EnhancedRoomSettingsScreenState
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.all(20),
-            child: Text(
-              'Export Summary',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      child: Material(
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.all(20),
+              child: Text(
+                'Export Summary',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
             ),
-          ),
-          const Divider(height: 1),
+            const Divider(height: 1),
 
-          ListTile(
-            leading: Icon(Icons.picture_as_pdf, color: Colors.red[700]),
-            title: const Text('Export as PDF'),
-            subtitle: const Text('View-only document'),
-            trailing: const Icon(Icons.share),
-            onTap: _exportToPDF,
-          ),
+            ListTile(
+              leading: Icon(Icons.picture_as_pdf, color: Colors.red[700]),
+              title: const Text('Export as PDF'),
+              subtitle: const Text('View-only document'),
+              trailing: const Icon(Icons.share),
+              onTap: _exportToPDF,
+            ),
 
-          const Divider(height: 1),
+            const Divider(height: 1),
 
-          ListTile(
-            leading: Icon(Icons.table_chart, color: Colors.green[700]),
-            title: const Text('Export as Excel'),
-            subtitle: const Text('View-only spreadsheet'),
-            trailing: const Icon(Icons.share),
-            onTap: _exportToExcel,
-          ),
-        ],
+            ListTile(
+              leading: Icon(Icons.table_chart, color: Colors.green[700]),
+              title: const Text('Export as Excel'),
+              subtitle: const Text('View-only spreadsheet'),
+              trailing: const Icon(Icons.share),
+              onTap: _exportToExcel,
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1308,6 +1322,9 @@ class _EnhancedRoomSettingsScreenState
   }
 
   Widget _buildInviteSection(BuildContext context) {
+    final shareCode = widget.room.joinCode.trim().isNotEmpty
+        ? widget.room.joinCode.trim().toUpperCase()
+        : widget.room.id;
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
@@ -1348,13 +1365,13 @@ class _EnhancedRoomSettingsScreenState
           ),
           const SizedBox(height: 12),
           Center(
-            child: Text(
-              widget.room.id,
+            child: SelectableText(
+              shareCode,
               style: const TextStyle(
-                fontSize: 16,
+                fontSize: 20,
                 fontFamily: 'monospace',
                 fontWeight: FontWeight.bold,
-                letterSpacing: 2,
+                letterSpacing: 3,
               ),
             ),
           ),
@@ -1365,7 +1382,7 @@ class _EnhancedRoomSettingsScreenState
               IconButton(
                 icon: const Icon(Icons.content_copy_rounded),
                 onPressed: () {
-                  Clipboard.setData(ClipboardData(text: widget.room.id));
+                  Clipboard.setData(ClipboardData(text: shareCode));
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(
                       content: Text('Room code copied to clipboard!'),
@@ -1381,10 +1398,15 @@ class _EnhancedRoomSettingsScreenState
               IconButton(
                 icon: const Icon(Icons.share_rounded),
                 onPressed: () {
+                  final inviteLink = DeepLinkService()
+                      .createRoomInviteLink(widget.room.id);
                   final message =
-                      'Join my room "${widget.room.name}" on One Room app!\n\n'
-                      'Room Code: ${widget.room.id}\n\n'
-                      'Use this code to join and sync all our tasks and expenses.';
+                      'Join my room "${widget.room.name}" on One Room! 🏠\n\n'
+                      'Room Code: $shareCode\n'
+                      'Direct Join Link: $inviteLink\n\n'
+                      'Don\'t have the app yet?\n'
+                      'Download One Room: https://www.oneroom.living/\n\n'
+                      'Join to split expenses, track tasks, and chat together!';
                   Share.share(message, subject: 'Join my One Room group!');
                 },
                 color: Theme.of(context).colorScheme.primary,

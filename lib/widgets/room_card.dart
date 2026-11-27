@@ -456,6 +456,9 @@ class RoomCard extends StatelessWidget {
 
   Future<void> _showInviteSheet(BuildContext context) async {
     final colorScheme = Theme.of(context).colorScheme;
+    final shareCode = room.joinCode.trim().isNotEmpty
+        ? room.joinCode.trim().toUpperCase()
+        : room.id;
     await showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -504,12 +507,12 @@ class RoomCard extends StatelessWidget {
                 ),
                 const SizedBox(height: 12),
                 SelectableText(
-                  room.id,
+                  shareCode,
                   style: const TextStyle(
-                    fontSize: 15,
+                    fontSize: 20,
                     fontFamily: 'monospace',
                     fontWeight: FontWeight.bold,
-                    letterSpacing: 1.5,
+                    letterSpacing: 3,
                   ),
                 ),
                 const SizedBox(height: 16),
@@ -518,7 +521,7 @@ class RoomCard extends StatelessWidget {
                     Expanded(
                       child: OutlinedButton.icon(
                         onPressed: () {
-                          Clipboard.setData(ClipboardData(text: room.id));
+                          Clipboard.setData(ClipboardData(text: shareCode));
                           Navigator.pop(ctx);
                           ScaffoldMessenger.of(context).showSnackBar(
                             const SnackBar(
@@ -536,10 +539,15 @@ class RoomCard extends StatelessWidget {
                     Expanded(
                       child: FilledButton.icon(
                         onPressed: () {
+                          final inviteLink = DeepLinkService()
+                              .createRoomInviteLink(room.id);
                           final message =
-                              'Join my room "${room.name}" on One Room app!\n\n'
-                              'Room Code: ${room.id}\n\n'
-                              'Use this code to join and sync all our tasks and expenses.';
+                              'Join my room "${room.name}" on One Room! 🏠\n\n'
+                              'Room Code: $shareCode\n'
+                              'Direct Join Link: $inviteLink\n\n'
+                              'Don\'t have the app yet?\n'
+                              'Download One Room: https://www.oneroom.living/\n\n'
+                              'Join to split expenses, track tasks, and chat together!';
                           Share.share(
                             message,
                             subject: 'Join my One Room group!',

@@ -6,7 +6,9 @@ class DirectMessage {
   final String senderUid;
   final String text;
   final DateTime timestamp;
+  final bool isDelivered;
   final bool isRead;
+  final bool isPending;
   final String? replyToId;
   final String? replyToText;
   final String? replyToSender;
@@ -18,7 +20,9 @@ class DirectMessage {
     required this.senderUid,
     required this.text,
     required this.timestamp,
+    this.isDelivered = false,
     this.isRead = false,
+    this.isPending = false,
     this.replyToId,
     this.replyToText,
     this.replyToSender,
@@ -37,7 +41,9 @@ class DirectMessage {
       senderUid: (data['senderUid'] ?? '').toString(),
       text: (data['text'] ?? '').toString(),
       timestamp: (data['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now(),
+      isDelivered: data['isDelivered'] ?? false,
       isRead: data['isRead'] ?? false,
+      isPending: doc.metadata.hasPendingWrites,
       replyToId: data['replyToId'] as String?,
       replyToText: data['replyToText'] as String?,
       replyToSender: data['replyToSender'] as String?,
@@ -51,6 +57,7 @@ class DirectMessage {
       'senderUid': senderUid,
       'text': text,
       'timestamp': Timestamp.fromDate(timestamp),
+      'isDelivered': isDelivered,
       'isRead': isRead,
       if (replyToId != null) 'replyToId': replyToId,
       if (replyToText != null) 'replyToText': replyToText,

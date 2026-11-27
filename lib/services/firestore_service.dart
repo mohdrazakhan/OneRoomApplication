@@ -1088,14 +1088,19 @@ class FirestoreService {
       return _profileCache[uid];
     }
 
-    final snap = await _getDocCacheFallback(_users.doc(uid));
-    if (!snap.exists) return null;
-    final m = snap.data() as Map<String, dynamic>;
-    final data = {...m, 'id': snap.id};
+    try {
+      final snap = await _getDocCacheFallback(_users.doc(uid));
+      if (!snap.exists) return null;
+      final m = snap.data() as Map<String, dynamic>;
+      final data = {...m, 'id': snap.id};
 
-    _profileCache[uid] = data; // Store in cache
-    unawaited(_cache.saveMemberProfiles(_profileCache));
-    return data;
+      _profileCache[uid] = data; // Store in cache
+      unawaited(_cache.saveMemberProfiles(_profileCache));
+      return data;
+    } catch (e) {
+      debugPrint('⚠️ Offline/cache miss for user profile $uid: $e');
+      return null;
+    }
   }
 
   /// Stream user profile changes (map with 'id')

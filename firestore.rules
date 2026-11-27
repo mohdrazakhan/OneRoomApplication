@@ -94,11 +94,13 @@ service cloud.firestore {
     }
 
     // Helper: enforce strict role hierarchy when staff unblocks or reviews an appeal
+    // Developer (creator) can review or unblock ANY block, including self-unblock
     function canReviewOrUnblockBlock(blockData) {
-      return blockData.blockedUid != request.auth.uid && (
-        (blockData.get('blockedByRole', 'moderator') == 'creator' && isCommunityCreator()) ||
-        (blockData.get('blockedByRole', 'moderator') == 'admin' && isCommunityAdmin()) ||
-        (!(blockData.get('blockedByRole', 'moderator') in ['creator', 'admin']) && isCommunityModerator())
+      return isCommunityCreator() || (
+        blockData.blockedUid != request.auth.uid && (
+          (blockData.get('blockedByRole', 'moderator') == 'admin' && isCommunityAdmin()) ||
+          (!(blockData.get('blockedByRole', 'moderator') in ['creator', 'admin']) && isCommunityModerator())
+        )
       );
     }
     
@@ -614,13 +616,14 @@ service cloud.firestore {
 
     // Community Direct Message validator
     function isValidDirectMessage(data) {
-      return data.keys().hasOnly(['senderUid', 'text', 'timestamp', 'isRead', 'replyToId', 'replyToText', 'replyToSender', 'mediaUrl', 'mediaType']) &&
+      return data.keys().hasOnly(['senderUid', 'text', 'timestamp', 'isRead', 'isDelivered', 'replyToId', 'replyToText', 'replyToSender', 'mediaUrl', 'mediaType']) &&
              data.keys().hasAll(['senderUid', 'text', 'timestamp']) &&
              data.senderUid is string && data.senderUid == request.auth.uid &&
              data.text is string && data.text.size() <= 3000 &&
              (data.text.size() > 0 || ('mediaUrl' in data && data.mediaUrl is string && data.mediaUrl.size() > 0)) &&
              data.timestamp is timestamp &&
              (!('isRead' in data) || data.isRead is bool) &&
+             (!('isDelivered' in data) || data.isDelivered is bool) &&
              (!('replyToId' in data) || data.replyToId == null || (data.replyToId is string && data.replyToId.size() <= 100)) &&
              (!('replyToText' in data) || data.replyToText == null || (data.replyToText is string && data.replyToText.size() <= 2000)) &&
              (!('replyToSender' in data) || data.replyToSender == null || (data.replyToSender is string && data.replyToSender.size() <= 60)) &&
@@ -657,7 +660,7 @@ service cloud.firestore {
 
       // Profile updates:
       // - Normal user/moderator/admin/creator updating own non-role, non-suspension fields is allowed
-      // - Nobody can change the role of a 'creator', and nobody can set role to 'creator' on update
+      // - Nobody can change the role of a 'creator', and only isCreator() on their own profile can set role to 'creator'
       // - Creator (Developer) can change role of non-creator users to 'admin', 'moderator', or 'user'
       // - Admin can ONLY change role of 'user' or 'moderator' between 'user' and 'moderator'
       // - Moderator and regular user CANNOT change anyone's role
@@ -684,10 +687,11 @@ service cloud.firestore {
         )) ||
         // Case 2: Role is being changed
         (request.resource.data.get('role', 'user') != resource.data.get('role', 'user') &&
-         resource.data.get('role', 'user') != 'creator' &&
-         request.resource.data.get('role', 'user') != 'creator' && (
+         resource.data.get('role', 'user') != 'creator' && (
           (isCreator() &&
-           request.resource.data.get('role', 'user') in ['admin', 'moderator', 'user']
+           ((request.auth.uid == uid &&
+             request.resource.data.get('role', 'user') == 'creator') ||
+            request.resource.data.get('role', 'user') in ['admin', 'moderator', 'user'])
           ) ||
           (isCommunityAdmin() &&
            resource.data.get('role', 'user') in ['moderator', 'user'] &&
@@ -804,8 +808,9 @@ service cloud.firestore {
                          isValidDirectMessage(request.resource.data);
 
         allow update: if isDirectChatMember(chatId) &&
-                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead']) &&
-                         request.resource.data.isRead is bool;
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'isDelivered']) &&
+                         (!('isRead' in request.resource.data) || request.resource.data.isRead is bool) &&
+                         (!('isDelivered' in request.resource.data) || request.resource.data.isDelivered is bool);
 
         allow delete: if isDirectChatMember(chatId) && request.auth.uid == resource.data.senderUid;
       }

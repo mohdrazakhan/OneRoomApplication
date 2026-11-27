@@ -3,6 +3,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:math';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 
@@ -107,6 +108,9 @@ class CommunityService {
     }
 
     final now = DateTime.now();
+    final isCreatorUser =
+        FirebaseAuth.instance.currentUser?.email?.toLowerCase().trim() ==
+        kCreatorEmail;
     final profile = CommunityProfile(
       uid: uid,
       displayName: displayName.trim().isEmpty ? 'Roomie' : displayName.trim(),
@@ -115,6 +119,7 @@ class CommunityService {
       city: city?.trim(),
       bio: bio?.trim(),
       isOptedIn: true,
+      role: isCreatorUser ? 'creator' : 'user',
       createdAt: createdAt,
       lastActive: now,
     );
@@ -363,6 +368,19 @@ class CommunityService {
   }) async {
     final existing = await getProfile(uid);
     if (existing != null) {
+      final isCreatorUser =
+          FirebaseAuth.instance.currentUser?.email?.toLowerCase().trim() ==
+          kCreatorEmail;
+      if (isCreatorUser && existing.role != 'creator') {
+        try {
+          await _profilesCol.doc(uid).update({'role': 'creator'});
+          return existing.copyWith(role: 'creator');
+        } catch (_) {
+          // If Firestore rules block role update on an existing doc, return
+          // the creator role in-memory so the developer still has full UI access.
+          return existing.copyWith(role: 'creator');
+        }
+      }
       return existing;
     }
     return await joinCommunity(
@@ -1005,14 +1023,14 @@ class CommunityService {
     }
   }
 
-  /// Stream messages in a 1-on-1 chat
+  /// Stream messages in a 1-on-1 chat (includes metadata changes for offline pending clock -> 1-tick transition)
   Stream<List<DirectMessage>> streamDirectMessages(String chatId) {
     return _directChatsCol
         .doc(chatId)
         .collection('messages')
         .orderBy('timestamp', descending: true)
         .limit(100)
-        .snapshots()
+        .snapshots(includeMetadataChanges: true)
         .map((snapshot) =>
             snapshot.docs.map((doc) => DirectMessage.fromDoc(doc)).toList());
   }
@@ -1088,6 +1106,7 @@ class CommunityService {
       'senderUid': senderUid,
       'text': trimmedText,
       'timestamp': FieldValue.serverTimestamp(),
+      'isDelivered': false,
       'isRead': false,
     };
     if (replyToId != null) msgData['replyToId'] = replyToId;
@@ -1151,11 +1170,38 @@ class CommunityService {
       final batch = _firestore.batch();
       final messagesCol = _directChatsCol.doc(chatId).collection('messages');
       for (final id in messageIds) {
-        batch.update(messagesCol.doc(id), {'isRead': true});
+        batch.update(messagesCol.doc(id), {
+          'isRead': true,
+          'isDelivered': true,
+        });
       }
       await _awaitOfflineFirst(batch.commit());
     } catch (e) {
       debugPrint('Error marking direct messages as read: $e');
+    }
+  }
+
+  /// Mark incoming undelivered messages in a chat as delivered (2 grey ticks for sender)
+  Future<void> markIncomingChatDelivered({
+    required String chatId,
+    required String currentUid,
+  }) async {
+    try {
+      final messagesCol = _directChatsCol.doc(chatId).collection('messages');
+      final snap =
+          await messagesCol.where('isDelivered', isEqualTo: false).get();
+      final toMark = snap.docs.where((doc) {
+        final data = doc.data() as Map<String, dynamic>?;
+        return data?['senderUid'] != currentUid;
+      }).toList();
+      if (toMark.isEmpty) return;
+      final batch = _firestore.batch();
+      for (final doc in toMark) {
+        batch.update(doc.reference, {'isDelivered': true});
+      }
+      await _awaitOfflineFirst(batch.commit());
+    } catch (e) {
+      debugPrint('Error marking messages delivered: $e');
     }
   }
 
@@ -1353,8 +1399,9 @@ class CommunityService {
     if (blockDoc.exists) {
       final block = CommunityBlock.fromDoc(blockDoc);
       final blockerRole = parseCommunityRole(block.blockedByRole);
-      if (block.blockedUid == reviewerUid ||
-          !reviewerRole.canUnblockBlockBy(blockerRole)) {
+      if (reviewerRole != CommunityRole.creator &&
+          (block.blockedUid == reviewerUid ||
+              !reviewerRole.canUnblockBlockBy(blockerRole))) {
         throw Exception('You do not have permission to review this appeal.');
       }
     }
@@ -1401,8 +1448,9 @@ class CommunityService {
     if (blockDoc.exists) {
       final block = CommunityBlock.fromDoc(blockDoc);
       final blockerRole = parseCommunityRole(block.blockedByRole);
-      if (block.blockedUid == unblockerUid ||
-          !unblockerRole.canUnblockBlockBy(blockerRole)) {
+      if (unblockerRole != CommunityRole.creator &&
+          (block.blockedUid == unblockerUid ||
+              !unblockerRole.canUnblockBlockBy(blockerRole))) {
         throw Exception('You do not have permission to unblock this user.');
       }
     }

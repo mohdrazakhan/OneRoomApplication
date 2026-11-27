@@ -49,8 +49,13 @@
                     android:scheme="https"
                     android:host="www.oneroom.living"
                     android:pathPrefix="/join"/>
-                    
-                <!-- Custom scheme fallback -->
+            </intent-filter>
+
+            <!-- Custom scheme fallback: oneroom://join/<roomId> -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <category android:name="android.intent.category.BROWSABLE"/>
                 <data
                     android:scheme="oneroom"
                     android:host="join"/>

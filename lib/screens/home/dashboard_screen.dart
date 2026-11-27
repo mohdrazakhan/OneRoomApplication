@@ -10,7 +10,6 @@ import '../../providers/auth_provider.dart';
 import '../../widgets/room_card.dart';
 import '../../services/subscription_service.dart';
 import '../../services/firestore_service.dart';
-import '../../models/room_notification.dart';
 
 import '../expenses/expenses_list_screen.dart';
 import '../tasks/tasks_home_screen.dart';
@@ -38,6 +37,7 @@ class DashboardScreen extends StatefulWidget {
 
 class _DashboardScreenState extends State<DashboardScreen> {
   bool _showRoomOptions = false;
+  bool _isOpeningCommunity = false;
   int _adInsertIndex = 1;
   Future<int>? _tasksCountFuture;
   String? _tasksCountUid;
@@ -119,217 +119,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
     );
   }
 
-  Widget _buildNotificationBell(String? uid) {
-    final firestoreService = FirestoreService();
-
-    Widget buildBellButton(bool hasUnread) {
-      return Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: uid == null ? null : () => _showNotificationsSheet(uid),
-          customBorder: const CircleBorder(),
-          child: Padding(
-            padding: const EdgeInsets.all(6),
-            child: Stack(
-              clipBehavior: Clip.none,
-              children: [
-                const Icon(
-                  Icons.notifications_none_rounded,
-                  size: 22,
-                  color: Color(0xFF334155),
-                ),
-                if (hasUnread)
-                  Positioned(
-                    top: -1,
-                    right: -1,
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFEF4444),
-                        shape: BoxShape.circle,
-                        border: Border.all(color: Colors.white, width: 1.5),
-                      ),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (uid == null) return buildBellButton(false);
-
-    return StreamBuilder<int>(
-      stream: firestoreService.getUserUnreadNotificationCount(uid),
-      builder: (context, snapshot) {
-        final unreadCount = snapshot.data ?? 0;
-        return buildBellButton(unreadCount > 0);
-      },
-    );
-  }
-
-  Future<void> _showNotificationsSheet(String uid) async {
-    final firestoreService = FirestoreService();
-    final colorScheme = Theme.of(context).colorScheme;
-
-    await showModalBottomSheet<void>(
-      context: context,
-      backgroundColor: Colors.transparent,
-      isScrollControlled: true,
-      builder: (ctx) {
-        return DraggableScrollableSheet(
-          initialChildSize: 0.6,
-          minChildSize: 0.35,
-          maxChildSize: 0.85,
-          expand: false,
-          builder: (context, scrollController) {
-            return Container(
-              decoration: BoxDecoration(
-                color: colorScheme.surface,
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(24),
-                ),
-              ),
-              child: Column(
-                children: [
-                  const SizedBox(height: 10),
-                  Container(
-                    width: 40,
-                    height: 4,
-                    decoration: BoxDecoration(
-                      color: Colors.grey[300],
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(20, 14, 12, 8),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                      children: [
-                        const Text(
-                          'Notifications',
-                          style: TextStyle(
-                            fontSize: 18,
-                            fontWeight: FontWeight.bold,
-                          ),
-                        ),
-                        TextButton(
-                          onPressed: () =>
-                              firestoreService.markAllUserNotificationsAsRead(uid),
-                          child: const Text('Mark all read'),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const Divider(height: 1),
-                  Expanded(
-                    child: StreamBuilder<List<RoomNotification>>(
-                      stream: firestoreService.getUserNotificationsStream(uid),
-                      builder: (context, snapshot) {
-                        if (snapshot.connectionState ==
-                            ConnectionState.waiting) {
-                          return const Center(
-                            child: CircularProgressIndicator(),
-                          );
-                        }
-                        final items = snapshot.data ?? [];
-                        if (items.isEmpty) {
-                          return Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.notifications_none_rounded,
-                                  size: 48,
-                                  color: Colors.grey[400],
-                                ),
-                                const SizedBox(height: 10),
-                                Text(
-                                  'No notifications yet',
-                                  style: TextStyle(
-                                    color: Colors.grey[600],
-                                    fontSize: 15,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          );
-                        }
-                        return ListView.separated(
-                          controller: scrollController,
-                          padding: const EdgeInsets.symmetric(vertical: 8),
-                          itemCount: items.length,
-                          separatorBuilder: (_, __) =>
-                              const Divider(height: 1, indent: 68),
-                          itemBuilder: (context, index) {
-                            final item = items[index];
-                            return ListTile(
-                              onTap: () {
-                                if (!item.isRead) {
-                                  firestoreService
-                                      .markNotificationAsRead(item.id);
-                                }
-                              },
-                              leading: CircleAvatar(
-                                backgroundColor: item.isRead
-                                    ? Colors.grey.withValues(alpha: 0.12)
-                                    : colorScheme.primary.withValues(
-                                        alpha: 0.12,
-                                      ),
-                                child: Icon(
-                                  Icons.notifications_rounded,
-                                  size: 20,
-                                  color: item.isRead
-                                      ? Colors.grey
-                                      : colorScheme.primary,
-                                ),
-                              ),
-                              title: Text(
-                                item.title,
-                                style: TextStyle(
-                                  fontWeight: item.isRead
-                                      ? FontWeight.w500
-                                      : FontWeight.bold,
-                                  fontSize: 14,
-                                ),
-                              ),
-                              subtitle: Text(
-                                item.message,
-                                maxLines: 2,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: Colors.grey[600],
-                                  fontSize: 13,
-                                ),
-                              ),
-                              trailing: item.isRead
-                                  ? null
-                                  : Container(
-                                      width: 8,
-                                      height: 8,
-                                      decoration: BoxDecoration(
-                                        color: colorScheme.primary,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                            );
-                          },
-                        );
-                      },
-                    ),
-                  ),
-                ],
-              ),
-            );
-          },
-        );
-      },
-    );
-  }
-
   Future<void> _openCommunityPool() async {
+    if (_isOpeningCommunity) return;
+    _isOpeningCommunity = true;
     try {
       final authProvider = Provider.of<AuthProvider>(context, listen: false);
       final user = authProvider.firebaseUser ??
@@ -356,7 +148,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
       if (!mounted) return;
 
-      Navigator.push(
+      await Navigator.push(
         context,
         MaterialPageRoute(
           builder: (_) => CommunityHubScreen(userProfile: profile),
@@ -369,6 +161,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
           SnackBar(content: Text('Error opening Lounge: $e')),
         );
       }
+    } finally {
+      _isOpeningCommunity = false;
     }
   }
 
@@ -565,7 +359,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Stack(
       children: [
         Scaffold(
-          body: Container(
+          body: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onHorizontalDragEnd: (details) {
+              final velocity = details.primaryVelocity ?? 0;
+              if (velocity < -350 && !_showRoomOptions) {
+                _openCommunityPool();
+              }
+            },
+            child: Container(
             decoration: BoxDecoration(
               gradient: LinearGradient(
                 begin: Alignment.topLeft,
@@ -637,12 +439,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                               ),
                             ),
                             const SizedBox(width: 8),
-                            Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                _buildNotificationBell(user?.uid),
-                                const SizedBox(width: 8),
-                                PopupMenuButton<String>(
+                            PopupMenuButton<String>(
                               onSelected: (value) async {
                                 if (value == 'logout') {
                                   try {
@@ -801,8 +598,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ),
                               ),
                             ),
-                              ],
-                            ),
                           ],
                         ),
                         const SizedBox(height: 24),
@@ -874,6 +669,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ],
               ),
+            ),
             ),
           ),
           extendBody: true, // Allows body to scroll behind the navbar

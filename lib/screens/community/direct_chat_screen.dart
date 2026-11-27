@@ -1486,7 +1486,11 @@ class _DirectChatScreenState extends State<DirectChatScreen>
                                     if (isMe) ...[
                                       const SizedBox(width: 4),
                                       Icon(
-                                        Icons.done_all_rounded,
+                                        msg.isPending
+                                            ? Icons.access_time_rounded
+                                            : (msg.isRead || msg.isDelivered)
+                                                ? Icons.done_all_rounded
+                                                : Icons.done_rounded,
                                         size: 14.5,
                                         color: msg.isRead
                                             ? const Color(0xFF38BDF8)
@@ -1521,7 +1525,11 @@ class _DirectChatScreenState extends State<DirectChatScreen>
                                       if (isMe) ...[
                                         const SizedBox(width: 4),
                                         Icon(
-                                          Icons.done_all_rounded,
+                                          msg.isPending
+                                              ? Icons.access_time_rounded
+                                              : (msg.isRead || msg.isDelivered)
+                                                  ? Icons.done_all_rounded
+                                                  : Icons.done_rounded,
                                           size: 14,
                                           color: msg.isRead
                                               ? const Color(0xFF38BDF8)

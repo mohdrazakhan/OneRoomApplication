@@ -42,16 +42,22 @@ class DeepLinkService {
     // - https://oneroom.living/join/ABC123
     // - oneroom://join/ABC123
 
-    if (uri.pathSegments.isNotEmpty) {
-      final firstSegment = uri.pathSegments.first;
+    String? roomId;
+    if (uri.scheme == 'oneroom' &&
+        uri.host == 'join' &&
+        uri.pathSegments.isNotEmpty) {
+      roomId = uri.pathSegments.first;
+    } else if (uri.pathSegments.isNotEmpty &&
+        uri.pathSegments.first == 'join' &&
+        uri.pathSegments.length > 1) {
+      roomId = uri.pathSegments[1];
+    }
 
-      if (firstSegment == 'join' && uri.pathSegments.length > 1) {
-        final roomId = uri.pathSegments[1];
-        debugPrint('Navigating to join room with ID: $roomId');
+    if (roomId != null && roomId.isNotEmpty) {
+      debugPrint('Navigating to join room with ID: $roomId');
 
-        // Navigate to join room screen with room ID
-        navigator.pushNamed('/join-room', arguments: {'roomId': roomId});
-      }
+      // Navigate to join room screen with room ID
+      navigator.pushNamed('/join-room', arguments: {'roomId': roomId});
     }
   }
 

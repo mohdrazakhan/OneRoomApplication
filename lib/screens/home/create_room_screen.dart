@@ -204,8 +204,20 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                       if (value == null || value.trim().isEmpty) {
                         return 'Please enter a room name';
                       }
-                      if (value.trim().length < 3) {
+                      final trimmed = value.trim();
+                      if (trimmed.length < 3) {
                         return 'Room name must be at least 3 characters';
+                      }
+                      final looksLikeInviteLink =
+                          trimmed.contains('oneroom.living') ||
+                          trimmed.startsWith('oneroom://');
+                      final looksLikeRoomId =
+                          RegExp(r'^[A-Za-z0-9]{16,32}$').hasMatch(trimmed) &&
+                          RegExp(r'[A-Z]').hasMatch(trimmed) &&
+                          RegExp(r'[a-z]').hasMatch(trimmed) &&
+                          RegExp(r'[0-9]').hasMatch(trimmed);
+                      if (looksLikeInviteLink || looksLikeRoomId) {
+                        return 'This looks like a room code. Use "Join Room" instead.';
                       }
                       return null;
                     },

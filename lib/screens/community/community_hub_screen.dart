@@ -72,6 +72,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
   bool _staffRolesLoaded = false;
 
   String _resolveLiveRole(String uid, {String fallback = 'user'}) {
+    if (fallback.toLowerCase().trim() == 'creator') return 'creator';
     if (!_staffRolesLoaded) return fallback;
     return _liveStaffRoles[uid] ?? 'user';
   }
@@ -333,182 +334,132 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
       barrierDismissible: false,
       builder: (ctx) => StatefulBuilder(
         builder: (context, setDlgState) {
+          void exitToHome() {
+            Navigator.pop(ctx);
+            if (mounted) {
+              Navigator.pop(this.context);
+            }
+          }
+
           return PopScope(
             canPop: false,
+            onPopInvokedWithResult: (didPop, _) {
+              if (!didPop) exitToHome();
+            },
             child: Dialog(
               backgroundColor: Colors.transparent,
+              insetPadding: const EdgeInsets.symmetric(horizontal: 24),
               child: Container(
-                padding: const EdgeInsets.all(24),
+                padding: const EdgeInsets.fromLTRB(22, 18, 22, 18),
                 decoration: BoxDecoration(
                   color: _surfaceColor,
                   borderRadius: BorderRadius.circular(28),
-                  border: Border.all(color: _borderColor, width: 1.5),
+                  border: Border.all(
+                    color: _borderColor.withValues(alpha: 0.6),
+                    width: 1,
+                  ),
                   boxShadow: [
                     BoxShadow(
-                      color: _shadowDark,
-                      offset: const Offset(0, 10),
-                      blurRadius: 30,
+                      color: Colors.black.withValues(alpha: 0.12),
+                      offset: const Offset(0, 14),
+                      blurRadius: 32,
                     ),
                   ],
                 ),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    // Icon
+                    // Minimal Header
                     Container(
-                      padding: const EdgeInsets.all(14),
+                      width: 48,
+                      height: 48,
                       decoration: BoxDecoration(
-                        color: _accentColor.withValues(alpha: 0.15),
+                        color: _accentColor.withValues(alpha: 0.12),
                         shape: BoxShape.circle,
                       ),
                       child: Icon(
-                        Icons.verified_user_rounded,
+                        Icons.groups_rounded,
                         color: _accentColor,
-                        size: 36,
+                        size: 26,
                       ),
                     ),
-                    const SizedBox(height: 16),
-
+                    const SizedBox(height: 14),
                     Text(
-                      'Welcome to One Community!',
+                      'Join One Community',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 18,
+                        fontSize: 19,
                         fontWeight: FontWeight.bold,
+                        letterSpacing: -0.3,
                         color: _textPrimary,
                       ),
                     ),
-                    const SizedBox(height: 6),
+                    const SizedBox(height: 4),
                     Text(
-                      'Please select your gender to join the roommate community.',
+                      'Select your gender to continue',
                       textAlign: TextAlign.center,
                       style: TextStyle(
-                        fontSize: 12.5,
+                        fontSize: 13.5,
                         color: _textSecondary,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Important Lock Notice
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 12, vertical: 8),
-                      decoration: BoxDecoration(
-                        color: Colors.amber.withValues(alpha: 0.15),
-                        borderRadius: BorderRadius.circular(12),
-                        border: Border.all(
-                            color: Colors.amber.withValues(alpha: 0.3)),
-                      ),
-                      child: Row(
-                        children: [
-                          const Icon(Icons.lock_rounded,
-                              size: 16, color: Colors.amber),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              'Once selected, your gender cannot be changed later.',
-                              style: TextStyle(
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: _isDarkMode
-                                    ? Colors.amber[200]
-                                    : Colors.amber[900],
-                              ),
-                            ),
-                          ),
-                        ],
                       ),
                     ),
                     const SizedBox(height: 20),
 
-                    // Gender Selection Cards
+                    // Modern Gender Cards
                     Row(
                       children: [
-                        // Male Card
                         Expanded(
-                          child: GestureDetector(
+                          child: _buildGenderChoiceCard(
+                            label: 'Male',
+                            icon: Icons.male_rounded,
+                            accent: const Color(0xFF3B82F6),
+                            isSelected: selectedGender == 'male',
                             onTap: () =>
                                 setDlgState(() => selectedGender = 'male'),
-                            child: _buildClayContainer(
-                              padding: const EdgeInsets.symmetric(vertical: 18),
-                              borderRadius: 18,
-                              color: selectedGender == 'male'
-                                  ? Colors.blue.withValues(alpha: 0.2)
-                                  : _surfaceVariant,
-                              border: Border.all(
-                                color: selectedGender == 'male'
-                                    ? Colors.blue
-                                    : _borderColor,
-                                width: selectedGender == 'male' ? 2 : 1.2,
-                              ),
-                              child: Column(
-                                children: [
-                                  const Text('♂️',
-                                      style: TextStyle(fontSize: 32)),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Male',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                      color: selectedGender == 'male'
-                                          ? Colors.blue
-                                          : _textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                           ),
                         ),
-                        const SizedBox(width: 14),
-
-                        // Female Card
+                        const SizedBox(width: 12),
                         Expanded(
-                          child: GestureDetector(
+                          child: _buildGenderChoiceCard(
+                            label: 'Female',
+                            icon: Icons.female_rounded,
+                            accent: const Color(0xFFEC4899),
+                            isSelected: selectedGender == 'female',
                             onTap: () =>
                                 setDlgState(() => selectedGender = 'female'),
-                            child: _buildClayContainer(
-                              padding: const EdgeInsets.symmetric(vertical: 18),
-                              borderRadius: 18,
-                              color: selectedGender == 'female'
-                                  ? Colors.pink.withValues(alpha: 0.2)
-                                  : _surfaceVariant,
-                              border: Border.all(
-                                color: selectedGender == 'female'
-                                    ? Colors.pink
-                                    : _borderColor,
-                                width: selectedGender == 'female' ? 2 : 1.2,
-                              ),
-                              child: Column(
-                                children: [
-                                  const Text('♀️',
-                                      style: TextStyle(fontSize: 32)),
-                                  const SizedBox(height: 6),
-                                  Text(
-                                    'Female',
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      fontWeight: FontWeight.bold,
-                                      color: selectedGender == 'female'
-                                          ? Colors.pink
-                                          : _textPrimary,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
                           ),
                         ),
                       ],
                     ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: 14),
 
-                    // Confirm & Enter Button
+                    // Minimal lock notice (no yellow background)
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.lock_outline_rounded,
+                          size: 14,
+                          color: _textSecondary,
+                        ),
+                        const SizedBox(width: 5),
+                        Text(
+                          'Set once • cannot be changed later',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: _textSecondary,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 18),
+
+                    // Continue Button
                     SizedBox(
                       width: double.infinity,
                       height: 48,
-                      child: ElevatedButton(
+                      child: FilledButton(
                         onPressed: selectedGender == null
                             ? null
                             : () async {
@@ -524,23 +475,39 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                 messenger.showSnackBar(
                                   SnackBar(
                                     content: Text(
-                                        '✅ Gender confirmed as ${gen == 'male' ? 'Male ♂️' : 'Female ♀️'} (Permanently set)'),
+                                      'Gender set to ${gen == 'male' ? 'Male' : 'Female'}',
+                                    ),
                                   ),
                                 );
                               },
-                        style: ElevatedButton.styleFrom(
+                        style: FilledButton.styleFrom(
                           backgroundColor: _accentColor,
                           foregroundColor: Colors.white,
-                          elevation: 2,
                           shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(16),
+                            borderRadius: BorderRadius.circular(14),
                           ),
                         ),
                         child: const Text(
-                          'Confirm & Enter One Community',
+                          'Continue',
                           style: TextStyle(
                             fontSize: 15,
-                            fontWeight: FontWeight.bold,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 6),
+                    SizedBox(
+                      width: double.infinity,
+                      height: 40,
+                      child: TextButton(
+                        onPressed: exitToHome,
+                        child: Text(
+                          'Back to Home',
+                          style: TextStyle(
+                            fontSize: 13.5,
+                            fontWeight: FontWeight.w600,
+                            color: _textSecondary,
                           ),
                         ),
                       ),
@@ -551,6 +518,55 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
             ),
           );
         },
+      ),
+    );
+  }
+
+  Widget _buildGenderChoiceCard({
+    required String label,
+    required IconData icon,
+    required Color accent,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 180),
+        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 12),
+        decoration: BoxDecoration(
+          color: isSelected
+              ? accent.withValues(alpha: 0.1)
+              : _surfaceVariant.withValues(alpha: 0.65),
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(
+            color: isSelected ? accent : _borderColor.withValues(alpha: 0.7),
+            width: isSelected ? 2 : 1,
+          ),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: accent.withValues(alpha: isSelected ? 0.18 : 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: Icon(icon, size: 24, color: accent),
+            ),
+            const SizedBox(height: 10),
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
+                color: isSelected ? accent : _textPrimary,
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1889,7 +1905,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'You were blocked by ${block.blockedByRole.toUpperCase()} ${block.blockedByName}.\nReason: "${block.reason}"',
+              'You were blocked by ${parseCommunityRole(block.blockedByRole).displayName.toUpperCase()} ${block.blockedByName}.\nReason: "${block.reason}"',
               style: TextStyle(fontSize: 12.5, color: _textSecondary),
             ),
             const SizedBox(height: 12),
@@ -2105,9 +2121,40 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Reason: "${b.reason}" (by ${b.blockedByRole}: ${b.blockedByName})',
+                              'Reason: "${b.reason}" (by ${parseCommunityRole(b.blockedByRole).displayName}: ${b.blockedByName})',
                               style: TextStyle(
                                   fontSize: 12, color: _textSecondary),
+                            ),
+                            const SizedBox(height: 4),
+                            Text(
+                              () {
+                                final blockedStr = DateFormat('MMM d, yyyy • h:mm a')
+                                    .format(b.blockedAt);
+                                final String durStr;
+                                if (b.durationMinutes == -1) {
+                                  durStr = 'Permanent';
+                                } else if (b.durationMinutes >= 1440) {
+                                  final days = b.durationMinutes ~/ 1440;
+                                  durStr = '$days day${days == 1 ? '' : 's'}';
+                                } else if (b.durationMinutes >= 60) {
+                                  final hrs = b.durationMinutes ~/ 60;
+                                  durStr = '$hrs hour${hrs == 1 ? '' : 's'}';
+                                } else {
+                                  durStr = '${b.durationMinutes} min';
+                                }
+                                final rem = b.remainingDuration;
+                                if (rem != null && rem > Duration.zero) {
+                                  final remStr = rem.inHours >= 1
+                                      ? '${rem.inHours}h ${rem.inMinutes % 60}m left'
+                                      : '${rem.inMinutes}m left';
+                                  return '🕒 $blockedStr • $durStr ($remStr)';
+                                }
+                                return '🕒 $blockedStr • $durStr';
+                              }(),
+                              style: TextStyle(
+                                fontSize: 11.5,
+                                color: _textSecondary,
+                              ),
                             ),
                             if (isAppealed) ...[
                               const SizedBox(height: 8),
@@ -2156,7 +2203,8 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                               const SizedBox(height: 10),
                               if (_currentUserRole.canUnblockBlockBy(
                                       parseCommunityRole(b.blockedByRole)) &&
-                                  b.blockedUid != _currentProfile.uid)
+                                  (_currentUserRole == CommunityRole.creator ||
+                                      b.blockedUid != _currentProfile.uid))
                                 Row(
                                   children: [
                                     Expanded(
@@ -2227,7 +2275,9 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                 )
                               else
                                 Text(
-                                  '🔒 Only ${parseCommunityRole(b.blockedByRole) == CommunityRole.creator ? 'Developer' : 'Admin or Developer'} can review this appeal.',
+                                  b.blockedUid == _currentProfile.uid
+                                      ? '🔒 You cannot review your own appeal.'
+                                      : '🔒 Only ${parseCommunityRole(b.blockedByRole) == CommunityRole.creator ? 'Developer' : 'Admin or Developer'} can review this appeal.',
                                   style: TextStyle(
                                     fontSize: 11.5,
                                     fontStyle: FontStyle.italic,
@@ -2238,7 +2288,8 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                               const SizedBox(height: 8),
                               if (_currentUserRole.canUnblockBlockBy(
                                       parseCommunityRole(b.blockedByRole)) &&
-                                  b.blockedUid != _currentProfile.uid)
+                                  (_currentUserRole == CommunityRole.creator ||
+                                      b.blockedUid != _currentProfile.uid))
                                 Align(
                                   alignment: Alignment.centerRight,
                                   child: TextButton.icon(
@@ -2272,7 +2323,9 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                 Align(
                                   alignment: Alignment.centerRight,
                                   child: Text(
-                                    '🔒 Only ${parseCommunityRole(b.blockedByRole) == CommunityRole.creator ? 'Developer' : 'Admin or Developer'} can unblock',
+                                    b.blockedUid == _currentProfile.uid
+                                        ? '🔒 You cannot unblock yourself'
+                                        : '🔒 Only ${parseCommunityRole(b.blockedByRole) == CommunityRole.creator ? 'Developer' : 'Admin or Developer'} can unblock',
                                     style: TextStyle(
                                       fontSize: 11.5,
                                       fontStyle: FontStyle.italic,
@@ -6431,6 +6484,17 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
             }
 
             final chats = snapshot.data ?? [];
+            for (final chat in chats) {
+              if (chat.lastSenderUid.isNotEmpty &&
+                  chat.lastSenderUid != _currentProfile.uid) {
+                Future.microtask(
+                  () => _communityService.markIncomingChatDelivered(
+                    chatId: chat.id,
+                    currentUid: _currentProfile.uid,
+                  ),
+                );
+              }
+            }
             if (chats.isEmpty) {
               return Center(
                 child: Padding(

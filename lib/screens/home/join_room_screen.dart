@@ -54,7 +54,25 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
     });
 
     try {
-      final roomCode = _roomCodeController.text.trim();
+      var roomCode = _roomCodeController.text.trim();
+      final uri = Uri.tryParse(roomCode);
+      if (uri != null &&
+          uri.pathSegments.isNotEmpty &&
+          (uri.host.contains('oneroom.living') || uri.scheme == 'oneroom') &&
+          uri.pathSegments.contains('join') &&
+          uri.pathSegments.last != 'join') {
+        roomCode = uri.pathSegments.last;
+        _roomCodeController.text = roomCode;
+      }
+
+      if (roomCode.contains('/')) {
+        setState(() {
+          _errorMessage = 'Invalid room code. Please check and try again.';
+          _isLoading = false;
+        });
+        return;
+      }
+
       // Try lookup by direct room document ID first
       var roomData = await _firestoreService.getRoomById(roomCode);
 
@@ -109,7 +127,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
       // Handle full URL from deep links
       final uri = Uri.tryParse(result);
       if (uri != null && uri.pathSegments.isNotEmpty) {
-        if (uri.host == 'oneroom.living' || uri.scheme == 'oneroom') {
+        if (uri.host.contains('oneroom.living') || uri.scheme == 'oneroom') {
           if (uri.pathSegments.contains('join') &&
               uri.pathSegments.last != 'join') {
             roomId = uri.pathSegments.last;

@@ -455,6 +455,18 @@ class NotificationService {
               body: body,
               data: payloadData,
             );
+
+            // Mark messages in this chat as delivered now that recipient is online
+            final chatId = data['chatId']?.toString();
+            final currentUid = FirebaseAuth.instance.currentUser?.uid;
+            if (chatId != null && chatId.isNotEmpty && currentUid != null) {
+              unawaited(
+                CommunityService().markIncomingChatDelivered(
+                  chatId: chatId,
+                  currentUid: currentUid,
+                ),
+              );
+            }
           } else if (type == 'friend_request') {
             final title =
                 data['title']?.toString() ?? '👋 Connection Request';
@@ -468,6 +480,18 @@ class NotificationService {
               body: body,
               data: payloadData,
             );
+
+            // Mark messages in this chat as delivered now that recipient is online
+            final chatId = data['chatId']?.toString();
+            final currentUid = FirebaseAuth.instance.currentUser?.uid;
+            if (chatId != null && chatId.isNotEmpty && currentUid != null) {
+              unawaited(
+                CommunityService().markIncomingChatDelivered(
+                  chatId: chatId,
+                  currentUid: currentUid,
+                ),
+              );
+            }
           }
         }
       }
