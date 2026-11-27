@@ -31,7 +31,10 @@ class _AdBannerWidgetState extends State<AdBannerWidget> {
       size: AdSize.banner,
       listener: BannerAdListener(
         onAdLoaded: (ad) {
-          debugPrint('$ad loaded.');
+          if (!mounted) {
+            ad.dispose();
+            return;
+          }
           setState(() {
             _isLoaded = true;
           });
@@ -73,9 +76,13 @@ class AdCardWidget extends StatefulWidget {
   State<AdCardWidget> createState() => _AdCardWidgetState();
 }
 
-class _AdCardWidgetState extends State<AdCardWidget> {
+class _AdCardWidgetState extends State<AdCardWidget>
+    with AutomaticKeepAliveClientMixin {
   BannerAd? _cardAd;
   bool _isLoaded = false;
+
+  @override
+  bool get wantKeepAlive => true;
 
   final String _adUnitId = Platform.isAndroid
       ? 'ca-app-pub-1174538697381859/5744335517' // Android real ad unit (bottom_ads)
@@ -95,7 +102,10 @@ class _AdCardWidgetState extends State<AdCardWidget> {
       size: AdSize.banner,  
       listener: BannerAdListener(
         onAdLoaded: (ad) {
-          debugPrint('$ad loaded.');
+          if (!mounted) {
+            ad.dispose();
+            return;
+          }
           setState(() {
             _isLoaded = true;
           });
@@ -116,6 +126,7 @@ class _AdCardWidgetState extends State<AdCardWidget> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     if (!_isLoaded) {
       return const SizedBox.shrink();
     }

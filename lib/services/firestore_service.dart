@@ -17,12 +17,15 @@ import '../models/task.dart';
 import '../models/udhar_transaction.dart';
 import '../models/fixed_bill.dart';
 import '../models/task_category.dart';
+import 'local_cache_service.dart';
 
 class FirestoreService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final LocalCacheService _cache = LocalCacheService();
 
-  // Simple in-memory cache for user profiles to speed up repeated lookups
-  final Map<String, Map<String, dynamic>> _profileCache = {};
+  // Persistent + in-memory cache for user profiles to speed up repeated lookups
+  late final Map<String, Map<String, dynamic>> _profileCache =
+      _cache.getMemberProfilesSync();
 
   bool _isSyncingInProgress = false;
 
@@ -953,12 +956,29 @@ class FirestoreService {
     return {...m, 'id': snap.id};
   }
 
-  /// Stream expenses as Expense objects
-  Stream<List<Expense>> getExpensesStream(String roomId) {
-    return expensesRef(roomId)
+  /// Stream expenses as Expense objects (cache-first, then live Firestore)
+  Stream<List<Expense>> getExpensesStream(String roomId) async* {
+    final cached = _cache.getRoomListSync('expenses', roomId);
+    if (cached != null && cached.isNotEmpty) {
+      yield cached
+          .map((m) => Expense.fromMap(m, (m['id'] ?? '') as String))
+          .toList();
+    }
+
+    yield* expensesRef(roomId)
         .orderBy('createdAt', descending: true)
         .snapshots()
-        .map((snap) => snap.docs.map((doc) => Expense.fromDoc(doc)).toList());
+        .map((snap) {
+          if (!snap.metadata.isFromCache || cached == null) {
+            final rawList = snap.docs
+                .map(
+                  (doc) => {...doc.data() as Map<String, dynamic>, 'id': doc.id},
+                )
+                .toList();
+            unawaited(_cache.saveRoomList('expenses', roomId, rawList));
+          }
+          return snap.docs.map((doc) => Expense.fromDoc(doc)).toList();
+        });
   }
 
   /// Get expenses as Stream of `List<Expense>` (alias for better clarity)
@@ -1074,6 +1094,7 @@ class FirestoreService {
     final data = {...m, 'id': snap.id};
 
     _profileCache[uid] = data; // Store in cache
+    unawaited(_cache.saveMemberProfiles(_profileCache));
     return data;
   }
 

@@ -65,9 +65,23 @@ class _SafeWebImageState extends State<SafeWebImage> {
       return const SizedBox.shrink();
     }
 
+    // Decode images at display size (2x for retina) to save RAM on low-end phones.
+    final int? memCacheWidth =
+        (widget.width != null && widget.width!.isFinite && widget.width! > 0)
+        ? (widget.width! * 2).round()
+        : null;
+    final int? memCacheHeight =
+        (widget.height != null &&
+            widget.height!.isFinite &&
+            widget.height! > 0)
+        ? (widget.height! * 2).round()
+        : null;
+
     // URL is verified, safe to use Image.network
     return Image.network(
       widget.url,
+      cacheWidth: memCacheWidth,
+      cacheHeight: memCacheHeight,
       width: widget.width,
       height: widget.height,
       fit: widget.fit,

@@ -13,60 +13,19 @@ import 'providers/auth_provider.dart';
 import 'providers/rooms_provider.dart';
 import 'providers/tasks_provider.dart';
 import 'services/firestore_service.dart';
+import 'services/local_cache_service.dart';
 import 'services/subscription_service.dart';
 import 'services/app_icon_service.dart';
 import 'app.dart'; // contains MyApp + AuthWrapper + routes
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const AppBootstrap());
-}
-
-/// Bootstraps the app quickly, then initializes Firebase once.
-class AppBootstrap extends StatefulWidget {
-  const AppBootstrap({super.key});
-
-  @override
-  State<AppBootstrap> createState() => _AppBootstrapState();
-}
-
-class _AppBootstrapState extends State<AppBootstrap> {
-  late final Future<FirebaseApp> _firebaseFuture = _initFirebase();
-  bool _bgServicesStarted = false;
-
-  void _ensureBackgroundServicesStarted() {
-    if (_bgServicesStarted) return;
-    _bgServicesStarted = true;
-    _initializeBackgroundServices();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return FutureBuilder<FirebaseApp>(
-      future: _firebaseFuture,
-      builder: (context, snapshot) {
-        if (snapshot.connectionState == ConnectionState.done) {
-          _ensureBackgroundServicesStarted();
-          return const RootApp();
-        }
-
-        // Lightweight splash while Firebase initializes (~instant UI)
-        return const MaterialApp(
-          debugShowCheckedModeBanner: false,
-          home: Scaffold(
-            backgroundColor: Color(0xFFF7F7FF),
-            body: Center(
-              child: SizedBox(
-                width: 32,
-                height: 32,
-                child: CircularProgressIndicator(strokeWidth: 3),
-              ),
-            ),
-          ),
-        );
-      },
-    );
-  }
+  await Future.wait([
+    _initFirebase(),
+    LocalCacheService().init(),
+  ]);
+  _initializeBackgroundServices();
+  runApp(const RootApp());
 }
 
 Future<FirebaseApp> _initFirebase() async {
@@ -77,7 +36,8 @@ Future<FirebaseApp> _initFirebase() async {
     try {
       FirebaseFirestore.instance.settings = const Settings(
         persistenceEnabled: true,
-        cacheSizeBytes: Settings.CACHE_SIZE_UNLIMITED,
+        // Cap SQLite cache at 40 MB so low-end eMMC storage stays fast.
+        cacheSizeBytes: 40 * 1024 * 1024,
       );
     } catch (e) {
       debugPrint('⚠️ Firestore settings already locked: $e');

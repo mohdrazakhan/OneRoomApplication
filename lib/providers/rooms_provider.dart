@@ -4,9 +4,11 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../models/room.dart';
 import '../services/firestore_service.dart';
+import '../services/local_cache_service.dart';
 
 class RoomsProvider extends ChangeNotifier {
   final FirestoreService _fs = FirestoreService();
+  final LocalCacheService _cache = LocalCacheService();
 
   List<Room> rooms = [];
   bool isLoading = false;
@@ -38,11 +40,23 @@ class RoomsProvider extends ChangeNotifier {
     _stopAllListeners();
     _listeningUid = uid;
 
-    // Reset state for new listener
-    isLoading = true;
-    error = null;
-    rooms = [];
-    _currentRoomOrder = [];
+    // Hydrate immediately from local snapshot cache so rooms appear on frame 1.
+    final cachedRooms = _cache.getRoomsSync(uid);
+    final cachedOrder = _cache.getRoomOrderSync(uid);
+    _currentRoomOrder = cachedOrder;
+
+    if (cachedRooms != null) {
+      rooms = cachedRooms
+          .map((m) => Room.fromMap(m, (m['id'] ?? '') as String))
+          .toList();
+      _sortRooms();
+      isLoading = false;
+      error = null;
+    } else {
+      isLoading = true;
+      error = null;
+      rooms = [];
+    }
 
     notifyListeners();
 
@@ -53,6 +67,7 @@ class RoomsProvider extends ChangeNotifier {
       if (profileMap != null) {
         final order = List<String>.from(profileMap['roomOrder'] ?? []);
         _currentRoomOrder = order;
+        unawaited(_cache.saveRoomOrder(uid, order));
         _sortRooms();
         notifyListeners();
       }
@@ -64,6 +79,7 @@ class RoomsProvider extends ChangeNotifier {
         .listen(
           (listMap) {
             debugPrint('🏠 Received ${listMap.length} rooms from Firestore');
+            unawaited(_cache.saveRooms(uid, listMap));
             final loadedRooms = listMap.map((m) {
               final id = (m['id'] ?? '') as String;
               return Room.fromMap(Map<String, dynamic>.from(m), id);

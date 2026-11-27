@@ -11,6 +11,7 @@ import 'package:crypto/crypto.dart';
 import 'dart:convert';
 import 'package:image_picker/image_picker.dart'; // Provides XFile
 import '../models/user_profile.dart';
+import '../services/local_cache_service.dart';
 
 class AuthProvider extends ChangeNotifier {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -46,19 +47,41 @@ class AuthProvider extends ChangeNotifier {
   }
 
   AuthProvider() {
+    // Hydrate synchronously from currentUser + LocalCacheService so frame 1
+    // skips the auth loading spinner whenever a cached session exists.
+    final initialUser = _auth.currentUser;
+    if (initialUser != null) {
+      firebaseUser = initialUser;
+      final cachedMap =
+          LocalCacheService().getUserProfileSync(initialUser.uid);
+      if (cachedMap != null) {
+        profile = UserProfile.fromMap(cachedMap, initialUser.uid);
+      }
+      isLoading = false;
+    }
+
     // listen to auth state changes
     _authSubscription = _auth.authStateChanges().listen(
       (u) async {
         if (_disposed) return;
+        final previousUid = firebaseUser?.uid;
         firebaseUser = u;
         if (u != null) {
-          // Cache-first load so UI opens immediately without waiting on network
-          await _loadProfileFromCacheFast(u);
+          unawaited(LocalCacheService().setLastUid(u.uid));
+          if (profile == null || profile!.uid != u.uid) {
+            final cachedMap = LocalCacheService().getUserProfileSync(u.uid);
+            if (cachedMap != null) {
+              profile = UserProfile.fromMap(cachedMap, u.uid);
+            } else {
+              await _loadProfileFromCacheFast(u);
+            }
+          }
           isLoading = false;
           notifyListeners();
           // Sync latest profile or create missing profile in background
           unawaited(_loadOrCreateUserProfile(u));
         } else {
+          unawaited(LocalCacheService().clearUserSession(previousUid));
           profile = null;
           isLoading = false;
           notifyListeners();
@@ -110,6 +133,10 @@ class AuthProvider extends ChangeNotifier {
       final docRef = _db.collection('users').doc(u.uid);
       final snap = await _getDocCacheFallback(docRef);
       if (snap.exists) {
+        final data = snap.data();
+        if (data != null) {
+          unawaited(LocalCacheService().saveUserProfile(u.uid, data));
+        }
         profile = UserProfile.fromDoc(snap);
 
         // Update profile if displayName is missing but available in Firebase Auth
@@ -335,6 +362,12 @@ class AuthProvider extends ChangeNotifier {
       // Update local profile
       final snap = await _db.collection('users').doc(firebaseUser!.uid).get();
       if (snap.exists) {
+        final data = snap.data();
+        if (data != null) {
+          unawaited(
+            LocalCacheService().saveUserProfile(firebaseUser!.uid, data),
+          );
+        }
         profile = UserProfile.fromDoc(snap);
       }
 
@@ -382,6 +415,12 @@ class AuthProvider extends ChangeNotifier {
       // Update local profile
       final snap = await _db.collection('users').doc(firebaseUser!.uid).get();
       if (snap.exists) {
+        final data = snap.data();
+        if (data != null) {
+          unawaited(
+            LocalCacheService().saveUserProfile(firebaseUser!.uid, data),
+          );
+        }
         profile = UserProfile.fromDoc(snap);
       }
 

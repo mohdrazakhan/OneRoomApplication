@@ -9,6 +9,7 @@ import '../models/room.dart';
 import '../models/expense.dart';
 import '../services/deep_link_service.dart';
 import '../services/firestore_service.dart';
+import '../services/local_cache_service.dart';
 import '../utils/formatters.dart';
 import '../providers/auth_provider.dart';
 import '../screens/notifications/room_notifications_screen.dart';
@@ -63,7 +64,8 @@ class RoomCard extends StatelessWidget {
         final horizontalMargin = constraints.maxWidth < 360 ? 8.0 : 8.0;
         final cardPadding = constraints.maxWidth < 360 ? 12.0 : 16.0;
 
-        return Container(
+        return RepaintBoundary(
+          child: Container(
           margin: EdgeInsets.symmetric(
             horizontal: horizontalMargin,
             vertical: 8,
@@ -206,33 +208,39 @@ class RoomCard extends StatelessWidget {
                       ],
                     ),
                     const SizedBox(height: 16),
-                    // Info chips
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _buildInfoChip(
-                          context,
-                          Icons.people_rounded,
-                          '$membersCount member${membersCount == 1 ? '' : 's'}',
-                        ),
-                        _buildInfoChip(
-                          context,
-                          Icons.insights_rounded,
-                          'Analytics',
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    ExpenseAnalyticsScreen(room: room),
-                              ),
-                            );
-                          },
-                        ),
-                        // My balance chip (you owe / you get) for this room
-                        if (showBalanceChip) _MyBalanceChip(roomId: room.id),
-                      ],
+                    // Info chips (always single line)
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildInfoChip(
+                            context,
+                            Icons.people_rounded,
+                            '$membersCount member${membersCount == 1 ? '' : 's'}',
+                          ),
+                          const SizedBox(width: 8),
+                          _buildInfoChip(
+                            context,
+                            Icons.insights_rounded,
+                            'Analytics',
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      ExpenseAnalyticsScreen(room: room),
+                                ),
+                              );
+                            },
+                          ),
+                          if (showBalanceChip) ...[
+                            const SizedBox(width: 8),
+                            _MyBalanceChip(roomId: room.id),
+                          ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 12),
                     // Action buttons - Responsive
@@ -303,6 +311,7 @@ class RoomCard extends StatelessWidget {
               ),
             ),
           ),
+        ),
         );
       },
     );
@@ -559,10 +568,39 @@ class RoomCard extends StatelessWidget {
   }
 }
 
-class _MyBalanceChip extends StatelessWidget {
+class _MyBalanceChip extends StatefulWidget {
   final String roomId;
 
   const _MyBalanceChip({required this.roomId});
+
+  @override
+  State<_MyBalanceChip> createState() => _MyBalanceChipState();
+}
+
+class _MyBalanceChipState extends State<_MyBalanceChip> {
+  late Stream<List<Expense>> _expensesStream;
+  late Stream<List<Map<String, dynamic>>> _paymentsStream;
+  double? _lastSavedNet;
+
+  @override
+  void initState() {
+    super.initState();
+    _initStreams();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MyBalanceChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId) {
+      _initStreams();
+    }
+  }
+
+  void _initStreams() {
+    final fs = FirestoreService();
+    _expensesStream = fs.getExpensesStream(widget.roomId);
+    _paymentsStream = fs.paymentsForRoom(widget.roomId);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -572,24 +610,33 @@ class _MyBalanceChip extends StatelessWidget {
     ).firebaseUser?.uid;
     if (uid == null || uid.isEmpty) return const SizedBox.shrink();
 
-    // Include payments in the balance shown on the home card so it's consistent
-    // with the Balances screen. We first listen to expenses, then combine with
-    // payments and compute the net using BalanceCalculator.calculateBalancesWithPayments.
+    final cachedBalance = LocalCacheService().getRoomBalanceSync(
+      uid,
+      widget.roomId,
+    );
+
     return StreamBuilder<List<Expense>>(
-      stream: FirestoreService().getExpensesStream(roomId),
+      stream: _expensesStream,
       builder: (context, expenseSnapshot) {
-        if (!expenseSnapshot.hasData) return const SizedBox.shrink();
+        if (!expenseSnapshot.hasData) {
+          if (cachedBalance != null) {
+            return _buildBalanceChip(context, cachedBalance, widget.roomId);
+          }
+          return const SizedBox.shrink();
+        }
         final expenses = expenseSnapshot.data!;
 
         return StreamBuilder<List<Map<String, dynamic>>>(
-          stream: FirestoreService().paymentsForRoom(roomId),
+          stream: _paymentsStream,
           builder: (context, paymentSnapshot) {
             if (!paymentSnapshot.hasData) {
-              // If we at least have expenses, show the old calculation while payments load.
+              if (cachedBalance != null) {
+                return _buildBalanceChip(context, cachedBalance, widget.roomId);
+              }
               if (expenses.isEmpty) return const SizedBox.shrink();
               final balances = BalanceCalculator.calculateBalances(expenses);
               final net = balances[uid] ?? 0.0;
-              return _buildBalanceChip(context, net, roomId);
+              return _buildBalanceChip(context, net, widget.roomId);
             }
 
             final paymentMaps = paymentSnapshot.data!;
@@ -618,7 +665,11 @@ class _MyBalanceChip extends StatelessWidget {
               payments,
             );
             final net = balances[uid] ?? 0.0;
-            return _buildBalanceChip(context, net, roomId);
+            if (_lastSavedNet != net) {
+              _lastSavedNet = net;
+              LocalCacheService().saveRoomBalance(uid, widget.roomId, net);
+            }
+            return _buildBalanceChip(context, net, widget.roomId);
           },
         );
       },
@@ -631,11 +682,11 @@ class _MyBalanceChip extends StatelessWidget {
     IconData icon;
 
     if (net > 0.01) {
-      label = 'You get ${Formatters.formatCurrency(net)}';
+      label = Formatters.formatCurrency(net);
       color = Colors.green;
       icon = Icons.trending_up_rounded;
     } else if (net < -0.01) {
-      label = 'You owe ${Formatters.formatCurrency(net.abs())}';
+      label = Formatters.formatCurrency(net.abs());
       color = Colors.red;
       icon = Icons.trending_down_rounded;
     } else {
@@ -680,35 +731,56 @@ class _MyBalanceChip extends StatelessWidget {
   }
 }
 
-class _NotificationBadge extends StatelessWidget {
+class _NotificationBadge extends StatefulWidget {
   final String roomId;
 
   const _NotificationBadge({required this.roomId});
 
   @override
-  Widget build(BuildContext context) {
+  State<_NotificationBadge> createState() => _NotificationBadgeState();
+}
+
+class _NotificationBadgeState extends State<_NotificationBadge> {
+  Stream<int>? _unreadStream;
+  String? _uid;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     final uid = Provider.of<AuthProvider>(
       context,
       listen: false,
     ).firebaseUser?.uid;
+    if (uid != _uid) {
+      _uid = uid;
+      _unreadStream = (uid != null && uid.isNotEmpty)
+          ? FirestoreService().getUnreadNotificationCount(
+              roomId: widget.roomId,
+              userId: uid,
+            )
+          : null;
+    }
+  }
 
-    if (uid == null || uid.isEmpty) return const SizedBox.shrink();
+  @override
+  void didUpdateWidget(covariant _NotificationBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId && _uid != null && _uid!.isNotEmpty) {
+      _unreadStream = FirestoreService().getUnreadNotificationCount(
+        roomId: widget.roomId,
+        userId: _uid!,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_unreadStream == null) return const SizedBox.shrink();
 
     return StreamBuilder<int>(
-      stream: FirestoreService().getUnreadNotificationCount(
-        roomId: roomId,
-        userId: uid,
-      ),
+      stream: _unreadStream,
       builder: (context, snapshot) {
         final unreadCount = snapshot.data ?? 0;
-
-        // Debug logging
-        if (snapshot.hasError) {
-          print('❌ Error getting notification count: ${snapshot.error}');
-        }
-        if (snapshot.hasData) {
-          print('🔔 Notification count for room $roomId: $unreadCount');
-        }
 
         return InkWell(
           onTap: () => _openNotifications(context),
@@ -767,7 +839,8 @@ class _NotificationBadge extends StatelessWidget {
 
   void _openNotifications(BuildContext context) async {
     // Get the room object from Firestore
-    final roomSnapshot = await FirestoreService().streamRoomById(roomId).first;
+    final roomSnapshot =
+        await FirestoreService().streamRoomById(widget.roomId).first;
 
     if (roomSnapshot == null) return;
 

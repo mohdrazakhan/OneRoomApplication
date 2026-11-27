@@ -73,8 +73,10 @@ class UserProfile {
       photoUrl: map['photoUrl'],
       phoneNumber: map['phoneNumber'],
       tagline: map['tagline'],
-      dateOfBirth: map['dateOfBirth'] != null
+      dateOfBirth: map['dateOfBirth'] is Timestamp
           ? (map['dateOfBirth'] as Timestamp).toDate()
+          : map['dateOfBirth'] is int
+          ? DateTime.fromMillisecondsSinceEpoch(map['dateOfBirth'] as int)
           : null,
       joinedRooms: List<String>.from(map['joinedRooms'] ?? const []),
       notificationsEnabled: map['notificationsEnabled'] ?? true,

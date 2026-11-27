@@ -39,6 +39,17 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   bool _showRoomOptions = false;
   int _adInsertIndex = 1;
+  Future<int>? _tasksCountFuture;
+  String? _tasksCountUid;
+
+  Future<int> _getTasksCountFuture(String uid) {
+    if (uid.isEmpty) return Future.value(0);
+    if (_tasksCountFuture == null || _tasksCountUid != uid) {
+      _tasksCountUid = uid;
+      _tasksCountFuture = FirestoreService().getTotalTasksCount(uid);
+    }
+    return _tasksCountFuture!;
+  }
 
   void _toggleRoomOptions() {
     setState(() {
@@ -117,45 +128,31 @@ class _DashboardScreenState extends State<DashboardScreen> {
         child: InkWell(
           onTap: uid == null ? null : () => _showNotificationsSheet(uid),
           customBorder: const CircleBorder(),
-          child: Container(
-            width: 48,
-            height: 48,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              shape: BoxShape.circle,
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.06),
-                  blurRadius: 12,
-                  offset: const Offset(0, 4),
+          child: Padding(
+            padding: const EdgeInsets.all(6),
+            child: Stack(
+              clipBehavior: Clip.none,
+              children: [
+                const Icon(
+                  Icons.notifications_none_rounded,
+                  size: 22,
+                  color: Color(0xFF334155),
                 ),
-              ],
-            ),
-            child: Center(
-              child: Stack(
-                clipBehavior: Clip.none,
-                children: [
-                  const Icon(
-                    Icons.notifications_none_rounded,
-                    size: 24,
-                    color: Color(0xFF334155),
-                  ),
-                  if (hasUnread)
-                    Positioned(
-                      top: -1,
-                      right: -1,
-                      child: Container(
-                        width: 10,
-                        height: 10,
-                        decoration: BoxDecoration(
-                          color: const Color(0xFFEF4444),
-                          shape: BoxShape.circle,
-                          border: Border.all(color: Colors.white, width: 1.5),
-                        ),
+                if (hasUnread)
+                  Positioned(
+                    top: -1,
+                    right: -1,
+                    child: Container(
+                      width: 8,
+                      height: 8,
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEF4444),
+                        shape: BoxShape.circle,
+                        border: Border.all(color: Colors.white, width: 1.5),
                       ),
                     ),
-                ],
-              ),
+                  ),
+              ],
             ),
           ),
         ),
@@ -588,47 +585,63 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 children: [
                   // Modern Header
                   Padding(
-                    padding: const EdgeInsets.all(20.0),
+                    padding: EdgeInsets.fromLTRB(
+                      MediaQuery.sizeOf(context).width < 380 ? 16.0 : 20.0,
+                      MediaQuery.sizeOf(context).width < 380 ? 14.0 : 18.0,
+                      MediaQuery.sizeOf(context).width < 380 ? 16.0 : 20.0,
+                      8.0,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  _getGreeting(),
-                                  style: TextStyle(
-                                    fontSize: 16,
-                                    color: Colors.grey[600],
-                                    fontWeight: FontWeight.w500,
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _getGreeting(),
+                                    style: TextStyle(
+                                      fontSize:
+                                          MediaQuery.sizeOf(context).width < 380
+                                          ? 14
+                                          : 16,
+                                      color: Colors.grey[600],
+                                      fontWeight: FontWeight.w500,
+                                    ),
                                   ),
-                                ),
-                                const SizedBox(height: 4),
-                                Builder(
-                                  builder: (context) {
-                                    final displayName =
-                                        profile?.displayName ??
-                                        user?.displayName ??
-                                        'Roommate';
-                                    return Text(
-                                      displayName,
-                                      style: const TextStyle(
-                                        fontSize: 28,
-                                        fontWeight: FontWeight.bold,
-                                      ),
-                                    );
-                                  },
-                                ),
-                              ],
+                                  const SizedBox(height: 4),
+                                  Builder(
+                                    builder: (context) {
+                                      final displayName =
+                                          profile?.displayName ??
+                                          user?.displayName ??
+                                          'Roommate';
+                                      final isSmall =
+                                          MediaQuery.sizeOf(context).width <
+                                          380;
+                                      return Text(
+                                        displayName,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: isSmall ? 23 : 28,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      );
+                                    },
+                                  ),
+                                ],
+                              ),
                             ),
+                            const SizedBox(width: 8),
                             Row(
                               mainAxisSize: MainAxisSize.min,
                               children: [
                                 _buildNotificationBell(user?.uid),
-                                const SizedBox(width: 12),
+                                const SizedBox(width: 8),
                                 PopupMenuButton<String>(
                               onSelected: (value) async {
                                 if (value == 'logout') {
@@ -803,6 +816,16 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   Expanded(
                     child: RefreshIndicator(
                       onRefresh: () async {
+                        final uid = Provider.of<AuthProvider>(
+                          context,
+                          listen: false,
+                        ).firebaseUser?.uid;
+                        if (uid != null && uid.isNotEmpty) {
+                          setState(() {
+                            _tasksCountFuture =
+                                FirestoreService().getTotalTasksCount(uid);
+                          });
+                        }
                         await roomsProvider.refresh();
                       },
                       child: roomsProvider.isLoading
@@ -863,26 +886,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
               borderRadius: BorderRadius.circular(30),
               boxShadow: [
                 BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.15),
-                  blurRadius: 30,
-                  offset: const Offset(0, 15),
-                ),
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.05),
-                  blurRadius: 10,
-                  offset: const Offset(0, 5),
+                  color: Colors.black.withValues(alpha: 0.12),
+                  blurRadius: 16,
+                  offset: const Offset(0, 6),
                 ),
               ],
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(30),
-              child: BackdropFilter(
-                filter: ui.ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-                child: Container(
-                  color: Theme.of(
-                    context,
-                  ).colorScheme.surface.withValues(alpha: 0.65),
-                  child: Row(
+              child: Container(
+                color: Theme.of(
+                  context,
+                ).colorScheme.surface.withValues(alpha: 0.94),
+                child: Row(
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       // 1. Join/Create Room
@@ -957,7 +973,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ),
           ),
-        ),
 
         // Blur Overlay Background (Excluding Navbar with ClipPath)
         if (_showRoomOptions)
@@ -1295,7 +1310,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             color: Colors.white.withValues(alpha: 0.3),
           ),
           FutureBuilder<int>(
-            future: FirestoreService().getTotalTasksCount(user?.uid ?? ''),
+            future: _getTasksCountFuture(user?.uid ?? ''),
             builder: (context, snapshot) {
               final taskCount = snapshot.data ?? 0;
               return GestureDetector(
@@ -1354,10 +1369,18 @@ class _DashboardScreenState extends State<DashboardScreen> {
     final bottomInset = MediaQuery.paddingOf(context).bottom;
 
     return Padding(
-      padding: EdgeInsets.fromLTRB(20, 12, 20, bottomInset + 108),
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
+      padding: EdgeInsets.fromLTRB(20, 8, 20, bottomInset + 100),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          return Center(
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.center,
+              child: SizedBox(
+                width: constraints.maxWidth,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
           // Welcome Hero
           Container(
             padding: const EdgeInsets.all(18),
@@ -1426,7 +1449,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
               ),
             ],
           ),
-          const SizedBox(height: 22),
+          const SizedBox(height: 16),
 
           // Primary Action: Create New Room
           _buildActionCard(
@@ -1460,7 +1483,12 @@ class _DashboardScreenState extends State<DashboardScreen> {
               );
             },
           ),
-        ],
+                  ],
+                ),
+              ),
+            ),
+          );
+        },
       ),
     );
   }
@@ -1606,8 +1634,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const SizedBox(height: 10),
-
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: 20.0),
           child: Row(
@@ -1620,20 +1646,22 @@ class _DashboardScreenState extends State<DashboardScreen> {
                 ).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.bold),
               ),
               TextButton.icon(
-                onPressed: () {
-                  final authProvider = Provider.of<AuthProvider>(
-                    context,
-                    listen: false,
-                  );
-                  authProvider.signOut();
-                },
-                icon: const Icon(Icons.logout_rounded, size: 18),
-                label: const Text('Sign out'),
+                onPressed: _toggleRoomOptions,
+                style: TextButton.styleFrom(
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 4,
+                  ),
+                ),
+                icon: const Icon(Icons.add_home_work_rounded, size: 18),
+                label: const Text('Add / Join Room'),
               ),
             ],
           ),
         ),
-        const SizedBox(height: 8),
+        const SizedBox(height: 2),
         Expanded(
           child: ReorderableListView.builder(
             padding: const EdgeInsets.only(bottom: 180),
