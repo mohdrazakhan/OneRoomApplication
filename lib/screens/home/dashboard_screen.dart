@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'dart:ui' as ui;
 import 'package:provider/provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../providers/rooms_provider.dart';
 
@@ -27,6 +29,7 @@ import '../personal/personal_expenses_list_screen.dart';
 import '../../widgets/ad_banner_widget.dart';
 import '../community/community_hub_screen.dart';
 import '../../services/community_service.dart';
+import '../../widgets/dashboard_tutorial_overlay.dart';
 
 class DashboardScreen extends StatefulWidget {
   const DashboardScreen({super.key});
@@ -38,9 +41,48 @@ class DashboardScreen extends StatefulWidget {
 class _DashboardScreenState extends State<DashboardScreen> {
   bool _showRoomOptions = false;
   bool _isOpeningCommunity = false;
+  bool _showTutorial = false;
   int _adInsertIndex = 1;
   Future<int>? _tasksCountFuture;
   String? _tasksCountUid;
+
+  // Coach-mark target keys for first-time user tutorial
+  final GlobalKey _avatarKey = GlobalKey();
+  final GlobalKey _statsKey = GlobalKey();
+  final GlobalKey _navRoomsKey = GlobalKey();
+  final GlobalKey _navComingSoonKey = GlobalKey();
+  final GlobalKey _navWalletKey = GlobalKey();
+  final GlobalKey _navCommunityKey = GlobalKey();
+  final GlobalKey _navMoreKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndShowFirstTimeTutorial();
+    });
+  }
+
+  Future<void> _checkAndShowFirstTimeTutorial() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest';
+    final prefs = await SharedPreferences.getInstance();
+    final seen = prefs.getBool('dashboard_tutorial_seen_$uid') ?? false;
+    if (!seen && mounted) {
+      await Future.delayed(const Duration(milliseconds: 500));
+      if (mounted) {
+        setState(() => _showTutorial = true);
+      }
+    }
+  }
+
+  Future<void> _dismissTutorial() async {
+    final uid = FirebaseAuth.instance.currentUser?.uid ?? 'guest';
+    if (mounted) {
+      setState(() => _showTutorial = false);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('dashboard_tutorial_seen_$uid', true);
+  }
 
   Future<int> _getTasksCountFuture(String uid) {
     if (uid.isEmpty) return Future.value(0);
@@ -55,6 +97,200 @@ class _DashboardScreenState extends State<DashboardScreen> {
     setState(() {
       _showRoomOptions = !_showRoomOptions;
     });
+  }
+
+  Future<void> _showViralRateDialog() async {
+    int selectedStars = 5;
+
+    String reactionText(int stars) {
+      switch (stars) {
+        case 5:
+          return 'Absolute Legend! Roommate MVP';
+        case 4:
+          return 'Awesome! Almost zero bill drama';
+        case 3:
+          return 'Good, but we can do better!';
+        default:
+          return 'Uh oh — tell us what broke so we fix it!';
+      }
+    }
+
+    await showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => StatefulBuilder(
+        builder: (dialogCtx, setDialogState) {
+          final isHappy = selectedStars >= 4;
+          return Dialog(
+            backgroundColor: Colors.transparent,
+            insetPadding: const EdgeInsets.symmetric(
+              horizontal: 20,
+              vertical: 24,
+            ),
+            child: Container(
+              constraints: const BoxConstraints(maxWidth: 400),
+              padding: const EdgeInsets.all(22),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFF),
+                borderRadius: BorderRadius.circular(28),
+                border: Border.all(
+                  color: const Color(0xFFE6ECF7),
+                  width: 1.5,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: Colors.black.withValues(alpha: 0.16),
+                    offset: const Offset(0, 12),
+                    blurRadius: 28,
+                  ),
+                ],
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    width: 140,
+                    height: 92,
+                    decoration: BoxDecoration(
+                      gradient: const LinearGradient(
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                        colors: [Color(0xFFF3EBFB), Color(0xFFE5F1FF)],
+                      ),
+                      borderRadius: BorderRadius.circular(24),
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.9),
+                        width: 1.5,
+                      ),
+                    ),
+                    child: CustomPaint(
+                      painter: _RoommateCheerVectorPainter(
+                        isHappy: isHappy,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  const Text(
+                    'Saved a friendship over rent?',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 19,
+                      fontWeight: FontWeight.w800,
+                      color: Color(0xFF1A1F36),
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'If One Room stopped at least one "who owes for Wi-Fi?" or "who forgot the dishes?" fight, drop us a rating on Play Store and help more roommates live drama-free!',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      color: Color(0xFF5E667A),
+                      height: 1.45,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: List.generate(5, (index) {
+                      final starNum = index + 1;
+                      final active = starNum <= selectedStars;
+                      return GestureDetector(
+                        onTap: () =>
+                            setDialogState(() => selectedStars = starNum),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 4),
+                          child: Icon(
+                            active
+                                ? Icons.star_rounded
+                                : Icons.star_border_rounded,
+                            size: 36,
+                            color: active
+                                ? const Color(0xFFFFB300)
+                                : const Color(0xFFD0D8EC),
+                          ),
+                        ),
+                      );
+                    }),
+                  ),
+                  const SizedBox(height: 8),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFEEF2FA),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Text(
+                      reactionText(selectedStars),
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF6C63FF),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 20),
+                  SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: FilledButton.icon(
+                      onPressed: () async {
+                        Navigator.pop(dialogCtx);
+                        if (isHappy) {
+                          final uri = Uri.parse(
+                            'https://play.google.com/store/apps/details?id=com.oneroom.app',
+                          );
+                          await launchUrl(
+                            uri,
+                            mode: LaunchMode.externalApplication,
+                          );
+                        } else {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => const ReportBugScreen(),
+                            ),
+                          );
+                        }
+                      },
+                      style: FilledButton.styleFrom(
+                        backgroundColor: const Color(0xFF6C63FF),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                      ),
+                      icon: Icon(
+                        isHappy
+                            ? Icons.shop_rounded
+                            : Icons.bug_report_outlined,
+                        size: 18,
+                      ),
+                      label: Text(
+                        isHappy
+                            ? 'Rate Us on Play Store'
+                            : 'Tell Us What to Fix',
+                        style: const TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  TextButton(
+                    onPressed: () => Navigator.pop(dialogCtx),
+                    style: TextButton.styleFrom(
+                      foregroundColor: const Color(0xFF5E667A),
+                    ),
+                    child: const Text('Maybe Later'),
+                  ),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
   }
 
   Future<void> _showComingSoonDialog() async {
@@ -237,6 +473,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ),
                 ),
                 const SizedBox(height: 12),
+                _buildMoreOptionTile(
+                  icon: Icons.star_rate_rounded,
+                  title: 'Love One Room? Rate Us!',
+                  subtitle: 'Drop 5 stars & help roommates find us',
+                  onTap: () {
+                    Navigator.pop(ctx);
+                    _showViralRateDialog();
+                  },
+                ),
                 _buildMoreOptionTile(
                   icon: Icons.bug_report_rounded,
                   title: 'Report a Bug',
@@ -440,6 +685,19 @@ class _DashboardScreenState extends State<DashboardScreen> {
                             ),
                             const SizedBox(width: 8),
                             PopupMenuButton<String>(
+                              offset: const Offset(0, 58),
+                              color: Colors.white,
+                              surfaceTintColor: Colors.transparent,
+                              elevation: 10,
+                              shadowColor: Colors.black.withValues(alpha: 0.14),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(20),
+                                side: BorderSide(
+                                  color: Theme.of(
+                                    context,
+                                  ).colorScheme.primary.withValues(alpha: 0.12),
+                                ),
+                              ),
                               onSelected: (value) async {
                                 if (value == 'logout') {
                                   try {
@@ -473,49 +731,153 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                       context,
                                       listen: false,
                                     ).isPremium;
+                                final colorScheme = Theme.of(
+                                  context,
+                                ).colorScheme;
+                                final displayName =
+                                    profile?.displayName ??
+                                    user?.displayName ??
+                                    'Roommate';
+                                final email =
+                                    profile?.email ?? user?.email ?? '';
+
                                 return [
-                                  const PopupMenuItem(
+                                  PopupMenuItem<String>(
+                                    enabled: false,
+                                    height: 54,
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      children: [
+                                        Text(
+                                          displayName,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.bold,
+                                            color: Color(0xFF0F172A),
+                                          ),
+                                        ),
+                                        if (email.isNotEmpty) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            email,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Colors.grey[600],
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  const PopupMenuDivider(height: 1),
+                                  PopupMenuItem<String>(
                                     value: 'profile',
+                                    height: 50,
                                     child: Row(
                                       children: [
-                                        Icon(Icons.person_rounded),
-                                        SizedBox(width: 12),
-                                        Text('Profile'),
+                                        Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(
+                                            color: colorScheme.primary
+                                                .withValues(alpha: 0.12),
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                          ),
+                                          child: Icon(
+                                            Icons.person_rounded,
+                                            size: 18,
+                                            color: colorScheme.primary,
+                                          ),
+                                        ),
+                                        const SizedBox(width: 12),
+                                        const Expanded(
+                                          child: Text(
+                                            'Profile',
+                                            style: TextStyle(
+                                              fontSize: 14.5,
+                                              fontWeight: FontWeight.w600,
+                                              color: Color(0xFF0F172A),
+                                            ),
+                                          ),
+                                        ),
+                                        Icon(
+                                          Icons.chevron_right_rounded,
+                                          size: 18,
+                                          color: Colors.grey[400],
+                                        ),
                                       ],
                                     ),
                                   ),
                                   if (!isPremium)
-                                    const PopupMenuItem(
+                                    PopupMenuItem<String>(
                                       value: 'premium',
+                                      height: 50,
                                       child: Row(
                                         children: [
-                                          Icon(
-                                            Icons.workspace_premium,
-                                            color: Colors.orange,
+                                          Container(
+                                            padding: const EdgeInsets.all(8),
+                                            decoration: BoxDecoration(
+                                              color: Colors.orange.withValues(
+                                                alpha: 0.12,
+                                              ),
+                                              borderRadius:
+                                                  BorderRadius.circular(10),
+                                            ),
+                                            child: const Icon(
+                                              Icons.workspace_premium_rounded,
+                                              size: 18,
+                                              color: Colors.orange,
+                                            ),
                                           ),
-                                          SizedBox(width: 12),
-                                          Text(
+                                          const SizedBox(width: 12),
+                                          const Text(
                                             'Go Premium',
                                             style: TextStyle(
+                                              fontSize: 14.5,
                                               color: Colors.orange,
-                                              fontWeight: FontWeight.bold,
+                                              fontWeight: FontWeight.w600,
                                             ),
                                           ),
                                         ],
                                       ),
                                     ),
-                                  const PopupMenuItem(
+                                  PopupMenuItem<String>(
                                     value: 'logout',
+                                    height: 50,
                                     child: Row(
                                       children: [
-                                        Icon(
-                                          Icons.logout_rounded,
-                                          color: Colors.red,
+                                        Container(
+                                          padding: const EdgeInsets.all(8),
+                                          decoration: BoxDecoration(
+                                            color: Colors.red.withValues(
+                                              alpha: 0.1,
+                                            ),
+                                            borderRadius: BorderRadius.circular(
+                                              10,
+                                            ),
+                                          ),
+                                          child: const Icon(
+                                            Icons.logout_rounded,
+                                            size: 18,
+                                            color: Colors.red,
+                                          ),
                                         ),
-                                        SizedBox(width: 12),
-                                        Text(
+                                        const SizedBox(width: 12),
+                                        const Text(
                                           'Sign Out',
-                                          style: TextStyle(color: Colors.red),
+                                          style: TextStyle(
+                                            fontSize: 14.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Colors.red,
+                                          ),
                                         ),
                                       ],
                                     ),
@@ -523,6 +885,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                 ];
                               },
                               child: PremiumAvatarWrapper(
+                                key: _avatarKey,
                                 isPremium: isPremium,
                                 size: 28,
                                 child: Container(
@@ -602,7 +965,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
                         ),
                         const SizedBox(height: 24),
                         // Stats Row
-                        _buildStatsRow(context, roomsProvider),
+                        KeyedSubtree(
+                          key: _statsKey,
+                          child: _buildStatsRow(context, roomsProvider),
+                        ),
                       ],
                     ),
                   ),
@@ -698,23 +1064,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
                     mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                     children: [
                       // 1. Join/Create Room
-                      _buildNavItem(
-                        context,
-                        icon: Icons.add_home_work_rounded,
-                        tooltip: 'Rooms',
-                        onTap: _toggleRoomOptions,
+                      KeyedSubtree(
+                        key: _navRoomsKey,
+                        child: _buildNavItem(
+                          context,
+                          icon: Icons.add_home_work_rounded,
+                          tooltip: 'Rooms',
+                          onTap: _toggleRoomOptions,
+                        ),
                       ),
 
                       // 2. Coming Soon
-                      _buildNavItem(
-                        context,
-                        icon: Icons.auto_awesome_rounded,
-                        tooltip: 'Coming Soon',
-                        onTap: _showComingSoonDialog,
+                      KeyedSubtree(
+                        key: _navComingSoonKey,
+                        child: _buildNavItem(
+                          context,
+                          icon: Icons.auto_awesome_rounded,
+                          tooltip: 'Coming Soon',
+                          onTap: _showComingSoonDialog,
+                        ),
                       ),
 
                       // 3. Center: Personal Expenses (Prominent)
                       GestureDetector(
+                        key: _navWalletKey,
                         onTap: () {
                           Navigator.push(
                             context,
@@ -748,20 +1121,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
                       ),
 
                       // 4. One Community
-                      _buildNavItem(
-                        context,
-                        icon: Icons.groups_rounded,
-                        tooltip: 'One Community',
-                        badgeText: 'NEW',
-                        onTap: _openCommunityPool,
+                      KeyedSubtree(
+                        key: _navCommunityKey,
+                        child: _buildNavItem(
+                          context,
+                          icon: Icons.groups_rounded,
+                          tooltip: 'One Community',
+                          badgeText: 'NEW',
+                          onTap: _openCommunityPool,
+                        ),
                       ),
 
                       // 5. More
-                      _buildNavItem(
-                        context,
-                        icon: Icons.grid_view_rounded,
-                        tooltip: 'More',
-                        onTap: _showMoreOptionsSheet,
+                      KeyedSubtree(
+                        key: _navMoreKey,
+                        child: _buildNavItem(
+                          context,
+                          icon: Icons.grid_view_rounded,
+                          tooltip: 'More',
+                          onTap: _showMoreOptionsSheet,
+                        ),
                       ),
                     ],
                   ),
@@ -983,6 +1362,71 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   ],
                 ),
               ),
+            ),
+          ),
+        if (_showTutorial)
+          Positioned.fill(
+            child: DashboardTutorialOverlay(
+              onComplete: _dismissTutorial,
+              onSkip: _dismissTutorial,
+              steps: [
+                DashboardTutorialStep(
+                  targetKey: _avatarKey,
+                  icon: Icons.person_outline_rounded,
+                  title: 'Profile & Account',
+                  description:
+                      'Tap your avatar anytime to edit your profile, manage notification alerts, view Premium access, or sign out.',
+                  borderRadius: 32,
+                ),
+                DashboardTutorialStep(
+                  targetKey: _statsKey,
+                  icon: Icons.analytics_outlined,
+                  title: 'Your Live Overview',
+                  description:
+                      'See your total Rooms, Members across rooms, and assigned Tasks at a glance. Tap any counter to open it.',
+                  borderRadius: 22,
+                ),
+                DashboardTutorialStep(
+                  targetKey: _navRoomsKey,
+                  icon: Icons.add_home_work_rounded,
+                  title: 'Create or Join Rooms',
+                  description:
+                      'Tap here to create a new room for your roommates or join an existing room using a code or QR.',
+                  borderRadius: 18,
+                ),
+                DashboardTutorialStep(
+                  targetKey: _navComingSoonKey,
+                  icon: Icons.auto_awesome_rounded,
+                  title: 'Upcoming Features',
+                  description:
+                      'Check here for upcoming One Room tools and new features coming soon.',
+                  borderRadius: 18,
+                ),
+                DashboardTutorialStep(
+                  targetKey: _navWalletKey,
+                  icon: Icons.account_balance_wallet_rounded,
+                  title: 'Personal Wallet',
+                  description:
+                      'Track your private daily expenses, Udhar (lend/borrow), Fixed Bills, and sync your room share automatically.',
+                  borderRadius: 32,
+                ),
+                DashboardTutorialStep(
+                  targetKey: _navCommunityKey,
+                  icon: Icons.groups_rounded,
+                  title: 'One Community (NEW)',
+                  description:
+                      'Join the public Lounge chat, buy or sell items in the Flea Market, and message friends 1-on-1.',
+                  borderRadius: 18,
+                ),
+                DashboardTutorialStep(
+                  targetKey: _navMoreKey,
+                  icon: Icons.grid_view_rounded,
+                  title: 'More Options',
+                  description:
+                      'Quickly open Profile, Help & Support, Report a Bug, User Guide, and About One Room.',
+                  borderRadius: 18,
+                ),
+              ],
             ),
           ),
       ],
@@ -1606,6 +2050,153 @@ class _DashboardScreenState extends State<DashboardScreen> {
 }
 
 // Custom Clipper to exclude rounded navbar from blur
+class _RoommateCheerVectorPainter extends CustomPainter {
+  final bool isHappy;
+
+  const _RoommateCheerVectorPainter({required this.isHappy});
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = size.width / 2;
+    final cy = size.height / 2;
+
+    // Soft pastel backdrop circle
+    final bgCircle = Paint()
+      ..color = const Color(0xFF6C63FF).withValues(alpha: 0.12);
+    canvas.drawCircle(Offset(cx, cy + 4), 34, bgCircle);
+
+    // Draw two cute stylized roommate characters side-by-side
+    _drawCharacter(
+      canvas,
+      center: Offset(cx - 22, cy + 6),
+      shirtColor: const Color(0xFF6C63FF),
+      skinColor: const Color(0xFFFFD8BE),
+      hairColor: const Color(0xFF2D3250),
+      isHappy: isHappy,
+      tiltLeft: true,
+    );
+    _drawCharacter(
+      canvas,
+      center: Offset(cx + 22, cy + 6),
+      shirtColor: const Color(0xFF8E7CFF),
+      skinColor: const Color(0xFFF5C7A9),
+      hairColor: const Color(0xFF424769),
+      isHappy: isHappy,
+      tiltLeft: false,
+    );
+
+    // Floating heart/star badge between them when happy
+    if (isHappy) {
+      final starPaint = Paint()..color = const Color(0xFFFFB300);
+      canvas.drawCircle(Offset(cx, cy - 24), 4.5, starPaint);
+      canvas.drawCircle(
+        Offset(cx - 44, cy - 18),
+        3,
+        Paint()..color = const Color(0xFF6C63FF).withValues(alpha: 0.45),
+      );
+      canvas.drawCircle(
+        Offset(cx + 44, cy - 16),
+        3.5,
+        Paint()..color = const Color(0xFFFF8FAB).withValues(alpha: 0.65),
+      );
+    }
+  }
+
+  void _drawCharacter(
+    Canvas canvas, {
+    required Offset center,
+    required Color shirtColor,
+    required Color skinColor,
+    required Color hairColor,
+    required bool isHappy,
+    required bool tiltLeft,
+  }) {
+    // Shoulders / body
+    final bodyPaint = Paint()..color = shirtColor;
+    final bodyRect = RRect.fromRectAndRadius(
+      Rect.fromCenter(
+        center: Offset(center.dx, center.dy + 22),
+        width: 30,
+        height: 22,
+      ),
+      const Radius.circular(11),
+    );
+    canvas.drawRRect(bodyRect, bodyPaint);
+
+    // Raised cheering arm when happy
+    if (isHappy) {
+      final armPaint = Paint()
+        ..color = shirtColor
+        ..strokeWidth = 5
+        ..strokeCap = StrokeCap.round;
+      final armEndX = tiltLeft ? center.dx + 16 : center.dx - 16;
+      canvas.drawLine(
+        Offset(center.dx + (tiltLeft ? 10 : -10), center.dy + 16),
+        Offset(armEndX, center.dy - 2),
+        armPaint,
+      );
+      canvas.drawCircle(
+        Offset(armEndX, center.dy - 3),
+        3.2,
+        Paint()..color = skinColor,
+      );
+    }
+
+    // Hair / cap back
+    final hairPaint = Paint()..color = hairColor;
+    canvas.drawCircle(Offset(center.dx, center.dy - 4), 14.5, hairPaint);
+
+    // Head
+    final skinPaint = Paint()..color = skinColor;
+    canvas.drawCircle(Offset(center.dx, center.dy), 12.5, skinPaint);
+
+    // Bangs / hair top
+    final hairArc = Path()
+      ..addArc(
+        Rect.fromCircle(center: Offset(center.dx, center.dy - 1), radius: 13),
+        3.2,
+        2.9,
+      );
+    canvas.drawPath(hairArc, hairPaint);
+
+    // Eyes
+    final eyePaint = Paint()..color = const Color(0xFF1A1F36);
+    canvas.drawCircle(Offset(center.dx - 4, center.dy - 1), 1.5, eyePaint);
+    canvas.drawCircle(Offset(center.dx + 4, center.dy - 1), 1.5, eyePaint);
+
+    // Smile or worried mouth
+    final mouthPaint = Paint()
+      ..color = const Color(0xFF1A1F36)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+    if (isHappy) {
+      canvas.drawArc(
+        Rect.fromCenter(
+          center: Offset(center.dx, center.dy + 3.5),
+          width: 8,
+          height: 5,
+        ),
+        0.1,
+        2.9,
+        false,
+        mouthPaint,
+      );
+    } else {
+      canvas.drawLine(
+        Offset(center.dx - 3.5, center.dy + 5),
+        Offset(center.dx + 3.5, center.dy + 5),
+        mouthPaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _RoommateCheerVectorPainter oldDelegate) {
+    return oldDelegate.isHappy != isHappy;
+  }
+}
+
 class _NavbarExclusionClipper extends CustomClipper<Path> {
   @override
   Path getClip(Size size) {

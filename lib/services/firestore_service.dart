@@ -18,6 +18,7 @@ import '../models/udhar_transaction.dart';
 import '../models/fixed_bill.dart';
 import '../models/task_category.dart';
 import 'local_cache_service.dart';
+import 'sound_effect_service.dart';
 
 class FirestoreService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
@@ -705,6 +706,7 @@ class FirestoreService {
           : FieldValue.serverTimestamp(),
     };
     await _awaitOfflineFirst(doc.set(payload));
+    unawaited(SoundEffectService.instance.playExpenseAdded());
 
     // Create notifications for all room members (except the creator)
     if (currentUserId != null) {
@@ -783,6 +785,7 @@ class FirestoreService {
 
     if (updates.isNotEmpty) {
       await _awaitOfflineFirst(expensesRef(roomId).doc(expenseId).update(updates));
+      unawaited(SoundEffectService.instance.playExpenseUpdated());
 
       // Create notifications for all room members (except the updater)
       if (currentUserId != null) {
@@ -873,6 +876,7 @@ class FirestoreService {
 
     // Delete the expense
     await _awaitOfflineFirst(expRef.delete());
+    unawaited(SoundEffectService.instance.playExpenseDeleted());
 
     // Create notifications for all room members (except the deleter)
     if (currentUserId != null && description != null) {

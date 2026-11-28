@@ -23,6 +23,10 @@ class _MyBannerAdState extends State<MyBannerAd> {
       adUnitId: 'ca-app-pub-1174538697381859/5744335517', // Real Ad Unit ID
       listener: BannerAdListener(
         onAdLoaded: (ad) {
+          if (!mounted) {
+            ad.dispose();
+            return;
+          }
           setState(() => _isLoaded = true);
         },
         onAdFailedToLoad: (ad, error) {
@@ -33,7 +37,10 @@ class _MyBannerAdState extends State<MyBannerAd> {
       request: const AdRequest(),
     );
 
-    _bannerAd.load();
+    _bannerAd.load().catchError((e) {
+      debugPrint('MyBannerAd load error: $e');
+      _bannerAd.dispose();
+    });
   }
 
   @override

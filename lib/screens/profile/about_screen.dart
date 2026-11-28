@@ -10,7 +10,17 @@ class AboutScreen extends StatefulWidget {
 }
 
 class _AboutScreenState extends State<AboutScreen> {
-  final List<String> _expandedSections = [];
+  // Unified light claymorphism palette
+  static const Color _canvasBg = Color(0xFFF2F5FA);
+  static const Color _claySurface = Color(0xFFF8FAFF);
+  static const Color _clayInner = Color(0xFFEEF2FA);
+  static const Color _accent = Color(0xFF6C63FF);
+  static const Color _accentSoft = Color(0xFFECEBFF);
+  static const Color _textPrimary = Color(0xFF1F2433);
+  static const Color _textSecondary = Color(0xFF667085);
+  static const Color _shadowDark = Color(0xFFD5DCEB);
+
+  final Set<String> _expandedSections = {'About'};
 
   void _toggleSection(String section) {
     setState(() {
@@ -29,133 +39,97 @@ class _AboutScreenState extends State<AboutScreen> {
     }
   }
 
+  BoxDecoration _clayDecoration({
+    Color color = _claySurface,
+    double radius = 24,
+    bool subtle = false,
+  }) {
+    return BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(radius),
+      border: Border.all(
+        color: Colors.white.withValues(alpha: 0.9),
+        width: 1.5,
+      ),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.white.withValues(alpha: subtle ? 0.8 : 0.95),
+          offset: Offset(subtle ? -3 : -6, subtle ? -3 : -6),
+          blurRadius: subtle ? 8 : 14,
+        ),
+        BoxShadow(
+          color: _shadowDark.withValues(alpha: subtle ? 0.45 : 0.65),
+          offset: Offset(subtle ? 3 : 6, subtle ? 3 : 6),
+          blurRadius: subtle ? 10 : 16,
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: CustomScrollView(
-        slivers: [
-          // Hero Header
-          SliverAppBar(
-            expandedHeight: 280,
-            floating: false,
-            pinned: true,
-            flexibleSpace: FlexibleSpaceBar(
-              background: Container(
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    begin: Alignment.topLeft,
-                    end: Alignment.bottomRight,
-                    colors: [
-                      Color(0xFF5B3FE6),
-                      Color(0xFF7C5DEE),
-                      Color(0xFF9B7FED),
-                    ],
-                  ),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.all(16),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.2),
-                        borderRadius: BorderRadius.circular(20),
-                      ),
-                      child: Image.asset(
-                        'assets/Images/logo.png',
-                        height: 100,
-                        errorBuilder: (context, error, stackTrace) =>
-                            const Icon(
-                              Icons.home_rounded,
-                              size: 100,
-                              color: Colors.white,
-                            ),
-                      ),
-                    ),
-                    const SizedBox(height: 20),
-                    const Text(
-                      'One Room',
-                      style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Version 1.0.0',
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: Colors.white70,
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ],
-                ),
+      backgroundColor: _canvasBg,
+      appBar: AppBar(
+        backgroundColor: _canvasBg,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: true,
+        foregroundColor: _textPrimary,
+        title: const Text(
+          'About',
+          style: TextStyle(
+            fontSize: 18,
+            fontWeight: FontWeight.w700,
+            color: _textPrimary,
+          ),
+        ),
+      ),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
+        children: [
+          _buildHeroClayCard(),
+          const SizedBox(height: 18),
+          _buildExpandableClayCard(
+            title: 'About One Room',
+            sectionKey: 'About',
+            icon: Icons.info_outline_rounded,
+            description:
+                'One Room is a roommate and shared-living management app built by Urban Blend. Manage rooms, split bills, rotate chores, chat in real time, track personal expenses & udhar, and connect with One Community—all in one calm, organized space.',
+          ),
+          const SizedBox(height: 16),
+          _buildExpandableClayCard(
+            title: 'Key Features',
+            sectionKey: 'Features',
+            icon: Icons.auto_awesome_outlined,
+            isFeatures: true,
+          ),
+          const SizedBox(height: 18),
+          _buildDeveloperCard(),
+          const SizedBox(height: 18),
+          _buildOrganizationCard(),
+          const SizedBox(height: 18),
+          _buildConnectSection(),
+          const SizedBox(height: 28),
+          Center(
+            child: Text(
+              '© 2026 One Room • Urban Blend. All rights reserved.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(
+                fontSize: 12,
+                color: _textSecondary,
+                fontWeight: FontWeight.w500,
               ),
             ),
           ),
-          // Content
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  // About Section
-                  _buildExpandableSection(
-                    context,
-                    'About',
-                    'One Room is a comprehensive roommate management app designed to make shared living easier and more organized. Manage tasks, track expenses, and coordinate with your roommates all in one place.',
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Features Section
-                  _buildExpandableSection(
-                    context,
-                    'Features',
-                    '',
-                    isFeatures: true,
-                  ),
-                  const SizedBox(height: 20),
-
-                  // Developer Section
-                  _buildDeveloperCard(context),
-                  const SizedBox(height: 20),
-
-                  // Organization Section
-                  _buildOrganizationCard(context),
-                  const SizedBox(height: 20),
-
-                  // Connect Section
-                  _buildConnectSection(context),
-                  const SizedBox(height: 20),
-
-                  // Footer
-                  const Divider(height: 32),
-                  Center(
-                    child: Text(
-                      '© 2025 One Room. All rights reserved.',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey[600],
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Center(
-                    child: Text(
-                      'Built with ❤️ for roommates',
-                      style: TextStyle(
-                        fontSize: 13,
-                        color: Colors.deepPurple[400],
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                ],
+          const SizedBox(height: 8),
+          const Center(
+            child: Text(
+              'Built for roommates',
+              style: TextStyle(
+                fontSize: 13,
+                color: _accent,
+                fontWeight: FontWeight.w600,
               ),
             ),
           ),
@@ -164,105 +138,183 @@ class _AboutScreenState extends State<AboutScreen> {
     );
   }
 
-  Widget _buildExpandableSection(
-    BuildContext context,
-    String title,
-    String description, {
+  Widget _buildHeroClayCard() {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+      decoration: _clayDecoration(radius: 28),
+      child: Column(
+        children: [
+          Container(
+            padding: const EdgeInsets.all(16),
+            decoration: _clayDecoration(
+              color: _clayInner,
+              radius: 24,
+              subtle: true,
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(16),
+              child: Image.asset(
+                'assets/Images/logo.png',
+                height: 84,
+                width: 84,
+                fit: BoxFit.contain,
+                errorBuilder: (context, error, stackTrace) => const Icon(
+                  Icons.home_rounded,
+                  size: 72,
+                  color: _accent,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 18),
+          const Text(
+            'One Room',
+            style: TextStyle(
+              fontSize: 26,
+              fontWeight: FontWeight.w800,
+              color: _textPrimary,
+              letterSpacing: -0.3,
+            ),
+          ),
+          const SizedBox(height: 4),
+          const Text(
+            'by Urban Blend',
+            style: TextStyle(
+              fontSize: 13.5,
+              fontWeight: FontWeight.w600,
+              color: _textSecondary,
+            ),
+          ),
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            decoration: BoxDecoration(
+              color: _accentSoft,
+              borderRadius: BorderRadius.circular(20),
+            ),
+            child: const Text(
+              'Version 2.0.0',
+              style: TextStyle(
+                fontSize: 12.5,
+                color: _accent,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildExpandableClayCard({
+    required String title,
+    required String sectionKey,
+    required IconData icon,
+    String description = '',
     bool isFeatures = false,
   }) {
-    final isExpanded = _expandedSections.contains(title);
+    final isExpanded = _expandedSections.contains(sectionKey);
 
     return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.indigo.shade200, width: 1.5),
-      ),
+      decoration: _clayDecoration(radius: 22),
       child: Column(
         children: [
           InkWell(
-            onTap: () => _toggleSection(title),
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(14)),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  colors: [Colors.indigo.shade50, Colors.blue.shade50],
-                ),
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(14),
-                ),
-              ),
+            onTap: () => _toggleSection(sectionKey),
+            borderRadius: BorderRadius.circular(22),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
               child: Row(
                 children: [
-                  Text(
-                    title,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.bold,
-                      color: Color(0xFF5B3FE6),
+                  Container(
+                    padding: const EdgeInsets.all(10),
+                    decoration: BoxDecoration(
+                      color: _accentSoft,
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: Icon(icon, color: _accent, size: 20),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      title,
+                      style: const TextStyle(
+                        fontSize: 16.5,
+                        fontWeight: FontWeight.w700,
+                        color: _textPrimary,
+                      ),
                     ),
                   ),
-                  const Spacer(),
-                  Icon(
-                    isExpanded
-                        ? Icons.expand_less_rounded
-                        : Icons.expand_more_rounded,
-                    color: Color(0xFF5B3FE6),
-                    size: 28,
+                  Container(
+                    padding: const EdgeInsets.all(6),
+                    decoration: BoxDecoration(
+                      color: _clayInner,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(
+                      isExpanded
+                          ? Icons.keyboard_arrow_up_rounded
+                          : Icons.keyboard_arrow_down_rounded,
+                      color: _accent,
+                      size: 22,
+                    ),
                   ),
                 ],
               ),
             ),
           ),
           if (isExpanded)
-            Container(
-              padding: const EdgeInsets.all(16),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Divider(color: _shadowDark.withValues(alpha: 0.4), height: 1),
+                  const SizedBox(height: 14),
                   if (description.isNotEmpty)
                     Text(
                       description,
-                      style: TextStyle(
-                        fontSize: 15,
+                      style: const TextStyle(
+                        fontSize: 14,
                         height: 1.6,
-                        color: Colors.grey[700],
+                        color: _textSecondary,
                       ),
                     ),
                   if (isFeatures) ...[
                     _buildFeatureItem(
-                      Icons.task_alt_rounded,
-                      'Task Management',
-                      'Create and assign tasks to roommates',
-                      Colors.blue.shade600,
+                      Icons.meeting_room_rounded,
+                      'Room & Member Management',
+                      'Create rooms, invite via QR/smart links, and manage members',
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
                     _buildFeatureItem(
-                      Icons.attach_money_rounded,
-                      'Expense Tracking',
-                      'Split bills and track shared expenses',
-                      Colors.amber.shade600,
+                      Icons.receipt_long_rounded,
+                      'Expenses & Settlements',
+                      'Equal, exact, or percentage splits with analytics & exports',
                     ),
-                    const SizedBox(height: 12),
+                    const SizedBox(height: 10),
+                    _buildFeatureItem(
+                      Icons.task_alt_rounded,
+                      'Task Scheduling & Rotation',
+                      'Recurring chores with automatic turns and calendar view',
+                    ),
+                    const SizedBox(height: 10),
+                    _buildFeatureItem(
+                      Icons.chat_bubble_outline_rounded,
+                      'Room Chat & Smart Links',
+                      'Messages, media, polls, and linked expenses or tasks',
+                    ),
+                    const SizedBox(height: 10),
+                    _buildFeatureItem(
+                      Icons.account_balance_wallet_outlined,
+                      'Personal Wallet',
+                      'Private expenses, udhar (lend/borrow), and fixed bills',
+                    ),
+                    const SizedBox(height: 10),
                     _buildFeatureItem(
                       Icons.groups_rounded,
-                      'Room Management',
-                      'Manage multiple rooms and members',
-                      Colors.green.shade600,
-                    ),
-                    const SizedBox(height: 12),
-                    _buildFeatureItem(
-                      Icons.notifications_active_rounded,
-                      'Smart Notifications',
-                      'Stay updated with personalized reminders',
-                      Colors.red.shade600,
-                    ),
-                    const SizedBox(height: 12),
-                    _buildFeatureItem(
-                      Icons.chat_rounded,
-                      'Room Chat',
-                      'Communicate with roommates in real-time',
-                      Colors.indigo.shade600,
+                      'One Room Community',
+                      'Public lounge chat, flea market, and direct friends chat',
                     ),
                   ],
                 ],
@@ -277,24 +329,23 @@ class _AboutScreenState extends State<AboutScreen> {
     IconData icon,
     String title,
     String description,
-    Color color,
   ) {
     return Container(
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
       padding: const EdgeInsets.all(12),
+      decoration: _clayDecoration(
+        color: _clayInner,
+        radius: 16,
+        subtle: true,
+      ),
       child: Row(
         children: [
           Container(
-            padding: const EdgeInsets.all(8),
+            padding: const EdgeInsets.all(9),
             decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(8),
+              color: _accentSoft,
+              borderRadius: BorderRadius.circular(12),
             ),
-            child: Icon(icon, color: color, size: 24),
+            child: Icon(icon, color: _accent, size: 20),
           ),
           const SizedBox(width: 12),
           Expanded(
@@ -303,16 +354,20 @@ class _AboutScreenState extends State<AboutScreen> {
               children: [
                 Text(
                   title,
-                  style: TextStyle(
+                  style: const TextStyle(
                     fontSize: 14,
-                    fontWeight: FontWeight.bold,
-                    color: color,
+                    fontWeight: FontWeight.w700,
+                    color: _textPrimary,
                   ),
                 ),
                 const SizedBox(height: 2),
                 Text(
                   description,
-                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                  style: const TextStyle(
+                    fontSize: 12.5,
+                    color: _textSecondary,
+                    height: 1.35,
+                  ),
                 ),
               ],
             ),
@@ -322,23 +377,9 @@ class _AboutScreenState extends State<AboutScreen> {
     );
   }
 
-  Widget _buildDeveloperCard(BuildContext context) {
+  Widget _buildDeveloperCard() {
     return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFF6D4FE6), Color(0xFF8B6FEE)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0xFF5B3FE6).withValues(alpha: 0.25),
-            blurRadius: 12,
-            offset: const Offset(0, 6),
-          ),
-        ],
-      ),
+      decoration: _clayDecoration(radius: 24),
       padding: const EdgeInsets.all(20),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -348,35 +389,35 @@ class _AboutScreenState extends State<AboutScreen> {
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(12),
+                  color: _accentSoft,
+                  borderRadius: BorderRadius.circular(16),
                 ),
                 child: const Icon(
                   Icons.person_rounded,
-                  color: Colors.white,
-                  size: 28,
+                  color: _accent,
+                  size: 26,
                 ),
               ),
-              const SizedBox(width: 12),
-              Expanded(
+              const SizedBox(width: 14),
+              const Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
+                    Text(
                       'Developer',
                       style: TextStyle(
                         fontSize: 12,
-                        color: Colors.white70,
+                        color: _textSecondary,
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    const Text(
+                    SizedBox(height: 2),
+                    Text(
                       'Mohd Raza Khan',
                       style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                        fontSize: 17.5,
+                        fontWeight: FontWeight.w800,
+                        color: _textPrimary,
                       ),
                     ),
                   ],
@@ -386,24 +427,98 @@ class _AboutScreenState extends State<AboutScreen> {
           ),
           const SizedBox(height: 16),
           _buildContactLink(
-            Icons.email_rounded,
+            Icons.email_outlined,
             'Email',
             'mohdrazakhan32@gmail.com',
             'mailto:mohdrazakhan32@gmail.com',
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           _buildContactLink(
-            Icons.phone_rounded,
+            Icons.phone_outlined,
             'Mobile',
-            '+91 8279677833',
-            'tel:+918279677833',
+            '+91 7906944241',
+            'tel:+917906944241',
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           _buildContactLink(
-            Icons.work_rounded,
+            Icons.work_outline_rounded,
             'LinkedIn',
             'linkedin.com/in/mohdrazakhan32',
             'https://www.linkedin.com/in/mohdrazakhan32',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildOrganizationCard() {
+    return Container(
+      decoration: _clayDecoration(radius: 24),
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: _accentSoft,
+                  borderRadius: BorderRadius.circular(16),
+                ),
+                child: const Icon(
+                  Icons.business_rounded,
+                  color: _accent,
+                  size: 26,
+                ),
+              ),
+              const SizedBox(width: 14),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Organization',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: _textSecondary,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    SizedBox(height: 2),
+                    Text(
+                      'One Room • Urban Blend',
+                      style: TextStyle(
+                        fontSize: 17.5,
+                        fontWeight: FontWeight.w800,
+                        color: _textPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          _buildContactLink(
+            Icons.email_outlined,
+            'Support Email',
+            'care.oneroom@gmail.com',
+            'mailto:care.oneroom@gmail.com',
+          ),
+          const SizedBox(height: 10),
+          _buildContactLink(
+            Icons.alternate_email_rounded,
+            'Official Support Email',
+            'support@oneroom.living',
+            'mailto:support@oneroom.living',
+          ),
+          const SizedBox(height: 10),
+          _buildContactLink(
+            Icons.play_circle_outline_rounded,
+            'YouTube Channel',
+            'youtube.com/@care.oneroom',
+            'https://www.youtube.com/@care.oneroom',
           ),
         ],
       ),
@@ -416,142 +531,75 @@ class _AboutScreenState extends State<AboutScreen> {
     String value,
     String url,
   ) {
-    return InkWell(
-      onTap: () => _launchURL(url),
-      child: Row(
-        children: [
-          Icon(icon, color: Colors.white, size: 20),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 12,
-                    color: Colors.white70,
-                    fontWeight: FontWeight.w500,
-                  ),
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  value,
-                  style: const TextStyle(
-                    fontSize: 14,
-                    color: Colors.white,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          Icon(
-            Icons.open_in_new_rounded,
-            color: Colors.white.withValues(alpha: 0.6),
-            size: 18,
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildOrganizationCard(BuildContext context) {
-    return Container(
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [Color(0xFFFB923C), Color(0xFFFFB84D)],
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-        ),
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: () => _launchURL(url),
         borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Color(0xFFFB923C).withValues(alpha: 0.25),
-            blurRadius: 12,
-            offset: const Offset(0, 6),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+          decoration: _clayDecoration(
+            color: _clayInner,
+            radius: 16,
+            subtle: true,
           ),
-        ],
-      ),
-      padding: const EdgeInsets.all(20),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
+          child: Row(
             children: [
-              Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.2),
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: const Icon(
-                  Icons.business_rounded,
-                  color: Colors.white,
-                  size: 28,
-                ),
-              ),
+              Icon(icon, color: _accent, size: 20),
               const SizedBox(width: 12),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Text(
-                      'Organization',
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.white70,
-                        fontWeight: FontWeight.w600,
+                    Text(
+                      label,
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        color: _textSecondary,
+                        fontWeight: FontWeight.w500,
                       ),
                     ),
-                    const SizedBox(height: 4),
-                    const Text(
-                      'One Room',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.white,
+                    const SizedBox(height: 2),
+                    Text(
+                      value,
+                      style: const TextStyle(
+                        fontSize: 13.5,
+                        color: _textPrimary,
+                        fontWeight: FontWeight.w600,
                       ),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                     ),
                   ],
                 ),
               ),
+              const Icon(
+                Icons.open_in_new_rounded,
+                color: _accent,
+                size: 17,
+              ),
             ],
           ),
-          const SizedBox(height: 16),
-          _buildContactLink(
-            Icons.email_rounded,
-            'Email',
-            'care.oneroom@gmail.com',
-            'mailto:care.oneroom@gmail.com',
-          ),
-          const SizedBox(height: 12),
-          _buildContactLink(
-            Icons.play_circle_rounded,
-            'YouTube Channel',
-            'youtube.com/@care.oneroom',
-            'https://www.youtube.com/@care.oneroom',
-          ),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _buildConnectSection(BuildContext context) {
+  Widget _buildConnectSection() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text(
-          'Connect With Us',
-          style: TextStyle(
-            fontSize: 18,
-            fontWeight: FontWeight.bold,
-            color: Color(0xFF5B3FE6),
+        const Padding(
+          padding: EdgeInsets.only(left: 4, bottom: 12),
+          child: Text(
+            'Connect With Us',
+            style: TextStyle(
+              fontSize: 16.5,
+              fontWeight: FontWeight.w700,
+              color: _textPrimary,
+            ),
           ),
         ),
-        const SizedBox(height: 12),
         Row(
           children: [
             Expanded(
@@ -561,10 +609,10 @@ class _AboutScreenState extends State<AboutScreen> {
                 onTap: () => _launchURL('https://www.oneroom.living/'),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 14),
             Expanded(
               child: _buildSocialButton(
-                icon: Icons.play_circle_rounded,
+                icon: Icons.play_circle_outline_rounded,
                 label: 'YouTube',
                 onTap: () =>
                     _launchURL('https://www.youtube.com/@care.oneroom'),
@@ -585,24 +633,21 @@ class _AboutScreenState extends State<AboutScreen> {
       color: Colors.transparent,
       child: InkWell(
         onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(18),
         child: Container(
-          padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 16),
-          decoration: BoxDecoration(
-            border: Border.all(color: Color(0xFF7C5DEE), width: 2),
-            borderRadius: BorderRadius.circular(12),
-          ),
+          padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 16),
+          decoration: _clayDecoration(radius: 18),
           child: Row(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(icon, color: Color(0xFF5B3FE6), size: 20),
+              Icon(icon, color: _accent, size: 20),
               const SizedBox(width: 8),
               Text(
                 label,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.bold,
-                  color: Color(0xFF5B3FE6),
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w700,
+                  color: _textPrimary,
                 ),
               ),
             ],

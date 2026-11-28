@@ -543,11 +543,9 @@ class RoomCard extends StatelessWidget {
                               .createRoomInviteLink(room.id);
                           final message =
                               'Join my room "${room.name}" on One Room! 🏠\n\n'
-                              'Room Code: $shareCode\n'
-                              'Direct Join Link: $inviteLink\n\n'
-                              'Don\'t have the app yet?\n'
-                              'Download One Room: https://www.oneroom.living/\n\n'
-                              'Join to split expenses, track tasks, and chat together!';
+                              'Tap to join (opens One Room or Play Store):\n'
+                              '$inviteLink\n\n'
+                              'Or enter Room Code in the app: $shareCode';
                           Share.share(
                             message,
                             subject: 'Join my One Room group!',

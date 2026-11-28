@@ -821,7 +821,6 @@ class _EnhancedRoomSettingsScreenState
   Widget _buildSettingsSection(BuildContext context, bool isCreator) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -832,7 +831,7 @@ class _EnhancedRoomSettingsScreenState
         ],
       ),
       child: Material(
-        color: Colors.transparent,
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -872,7 +871,6 @@ class _EnhancedRoomSettingsScreenState
   Widget _buildExportSection(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -883,7 +881,7 @@ class _EnhancedRoomSettingsScreenState
         ],
       ),
       child: Material(
-        color: Colors.transparent,
+        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         clipBehavior: Clip.antiAlias,
         child: Column(
@@ -1402,11 +1400,9 @@ class _EnhancedRoomSettingsScreenState
                       .createRoomInviteLink(widget.room.id);
                   final message =
                       'Join my room "${widget.room.name}" on One Room! 🏠\n\n'
-                      'Room Code: $shareCode\n'
-                      'Direct Join Link: $inviteLink\n\n'
-                      'Don\'t have the app yet?\n'
-                      'Download One Room: https://www.oneroom.living/\n\n'
-                      'Join to split expenses, track tasks, and chat together!';
+                      'Tap to join (opens One Room or Play Store):\n'
+                      '$inviteLink\n\n'
+                      'Or enter Room Code in the app: $shareCode';
                   Share.share(message, subject: 'Join my One Room group!');
                 },
                 color: Theme.of(context).colorScheme.primary,

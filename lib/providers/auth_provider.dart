@@ -31,6 +31,7 @@ class AuthProvider extends ChangeNotifier {
 
   StreamSubscription<User?>? _authSubscription;
   bool _disposed = false;
+  bool _suppressAuthStateForSignup = false;
 
   @override
   void notifyListeners() {
@@ -57,13 +58,14 @@ class AuthProvider extends ChangeNotifier {
       if (cachedMap != null) {
         profile = UserProfile.fromMap(cachedMap, initialUser.uid);
       }
-      isLoading = false;
     }
+    // Frame 1 can render immediately for both signed-in and signed-out states.
+    isLoading = false;
 
     // listen to auth state changes
     _authSubscription = _auth.authStateChanges().listen(
       (u) async {
-        if (_disposed) return;
+        if (_disposed || _suppressAuthStateForSignup) return;
         final previousUid = firebaseUser?.uid;
         firebaseUser = u;
         if (u != null) {
@@ -206,10 +208,8 @@ class AuthProvider extends ChangeNotifier {
     required String password,
     String? displayName,
   }) async {
+    _suppressAuthStateForSignup = true;
     try {
-      isLoading = true;
-      notifyListeners();
-
       // Create user account
       final cred = await _auth.createUserWithEmailAndPassword(
         email: email,
@@ -228,8 +228,9 @@ class AuthProvider extends ChangeNotifier {
 
       // Update Firebase Auth displayName FIRST
       await user.updateDisplayName(finalDisplayName);
-      await user
-          .reload(); // Reload to get updated displayName      // Create profile doc in Firestore
+      await user.reload();
+
+      // Create profile doc in Firestore while user is authenticated
       final docRef = _db.collection('users').doc(user.uid);
       final newProfile = UserProfile(
         uid: user.uid,
@@ -244,10 +245,12 @@ class AuthProvider extends ChangeNotifier {
       );
       await docRef.set(newProfile.toMapForCreate());
 
-      firebaseUser = user;
-      profile = newProfile;
+      // Do not auto-login after signup; require explicit sign-in on LoginScreen
+      await _auth.signOut();
+      firebaseUser = null;
+      profile = null;
 
-      debugPrint('✅ Signup complete! DisplayName: ${profile?.displayName}');
+      debugPrint('✅ Signup complete! Redirecting to login.');
     } on FirebaseAuthException catch (e) {
       error = e.message;
       rethrow;
@@ -255,6 +258,7 @@ class AuthProvider extends ChangeNotifier {
       error = e.toString();
       rethrow;
     } finally {
+      _suppressAuthStateForSignup = false;
       isLoading = false;
       notifyListeners();
     }
@@ -262,8 +266,6 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> signIn({required String email, required String password}) async {
     try {
-      isLoading = true;
-      notifyListeners();
       final cred = await _auth.signInWithEmailAndPassword(
         email: email,
         password: password,
@@ -272,15 +274,14 @@ class AuthProvider extends ChangeNotifier {
       if (firebaseUser != null) {
         await _loadOrCreateUserProfile(firebaseUser!);
       }
+      isLoading = false;
+      notifyListeners();
     } on FirebaseAuthException catch (e) {
       error = e.message;
       rethrow;
     } catch (e) {
       error = e.toString();
       rethrow;
-    } finally {
-      isLoading = false;
-      notifyListeners();
     }
   }
 
@@ -408,6 +409,9 @@ class AuthProvider extends ChangeNotifier {
         case 'expensePaymentAlerts':
           updates['expensePaymentAlertsEnabled'] = value;
           break;
+        case 'communityNotifications':
+          updates['communityNotificationsEnabled'] = value;
+          break;
       }
 
       await _db.collection('users').doc(firebaseUser!.uid).update(updates);
@@ -505,28 +509,48 @@ class AuthProvider extends ChangeNotifier {
     String currentPassword,
     String newPassword,
   ) async {
-    if (firebaseUser == null || firebaseUser!.email == null) {
-      throw Exception('No user logged in');
+    final user = _auth.currentUser ?? firebaseUser;
+    if (user == null || user.email == null) {
+      throw Exception('No email/password account is signed in.');
+    }
+
+    final hasPasswordProvider = user.providerData.any(
+      (p) => p.providerId == 'password',
+    );
+    if (!hasPasswordProvider) {
+      throw Exception(
+        'This account uses Google/Phone sign-in and does not have a password.',
+      );
     }
 
     try {
       // Re-authenticate user first
       final credential = EmailAuthProvider.credential(
-        email: firebaseUser!.email!,
+        email: user.email!,
         password: currentPassword,
       );
 
-      await firebaseUser!.reauthenticateWithCredential(credential);
+      await user.reauthenticateWithCredential(credential);
 
       // Change password
-      await firebaseUser!.updatePassword(newPassword);
+      await user.updatePassword(newPassword);
     } on FirebaseAuthException catch (e) {
-      if (e.code == 'wrong-password') {
-        throw Exception('Current password is incorrect');
-      } else if (e.code == 'weak-password') {
-        throw Exception('New password is too weak');
-      } else {
-        throw Exception(e.message ?? 'Failed to change password');
+      switch (e.code) {
+        case 'wrong-password':
+        case 'invalid-credential':
+          throw Exception('Current password is incorrect.');
+        case 'weak-password':
+          throw Exception('New password is too weak.');
+        case 'too-many-requests':
+          throw Exception('Too many attempts. Please try again later.');
+        case 'network-request-failed':
+          throw Exception('No internet connection. Please try again.');
+        case 'requires-recent-login':
+          throw Exception(
+            'Please sign out and sign in again to change your password.',
+          );
+        default:
+          throw Exception('Could not change password. Please try again.');
       }
     } catch (e) {
       rethrow;
@@ -572,6 +596,23 @@ class AuthProvider extends ChangeNotifier {
       debugPrint('❌ Unexpected error: $e');
       rethrow;
     }
+  }
+
+  /// Verify phone credential via OTP and save phone number on current user
+  Future<void> verifyAndUpdatePhoneNumber({
+    required PhoneAuthCredential credential,
+    required String phoneNumber,
+  }) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw Exception('You must be signed in to verify your phone number.');
+    }
+
+    await user.updatePhoneNumber(credential);
+    await updateProfile({
+      'phoneNumber': phoneNumber,
+      'phoneVerified': true,
+    });
   }
 
   /// Sign in with phone credential

@@ -6,6 +6,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/community_profile.dart';
 import '../models/community_message.dart';
@@ -536,8 +537,10 @@ class CommunityService {
     }
 
     return query.snapshots().map((snapshot) {
-      final items =
-          snapshot.docs.map((doc) => MarketItem.fromDoc(doc)).toList();
+      final items = snapshot.docs
+          .map((doc) => MarketItem.fromDoc(doc))
+          .where((item) => !item.isDeleted)
+          .toList();
       if (city != null && city.trim().isNotEmpty && city != 'All Cities') {
         return items
             .where((item) =>
@@ -546,6 +549,22 @@ class CommunityService {
       }
       return items;
     });
+  }
+
+  Future<List<String>> _uploadMarketImages(
+    List<File> files,
+    String sellerUid,
+  ) async {
+    if (files.isEmpty) return const [];
+    final baseTs = DateTime.now().millisecondsSinceEpoch;
+    return Future.wait(
+      List.generate(files.length, (i) async {
+        final filename = 'market_$baseTs${i}_$sellerUid.jpg';
+        final ref = _storage.ref().child('community_market').child(filename);
+        final uploadTask = await ref.putFile(files[i]);
+        return uploadTask.ref.getDownloadURL();
+      }),
+    );
   }
 
   /// Post a new item to the market
@@ -561,16 +580,14 @@ class CommunityService {
     required String condition,
     required String city,
     File? imageFile,
+    List<File> imageFiles = const [],
   }) async {
-    String? imageUrl;
+    final filesToUpload = <File>[
+      if (imageFile != null) imageFile,
+      ...imageFiles,
+    ].take(6).toList();
 
-    if (imageFile != null) {
-      final filename =
-          'market_${DateTime.now().millisecondsSinceEpoch}_$sellerUid.jpg';
-      final ref = _storage.ref().child('community_market').child(filename);
-      final uploadTask = await ref.putFile(imageFile);
-      imageUrl = await uploadTask.ref.getDownloadURL();
-    }
+    final uploadedUrls = await _uploadMarketImages(filesToUpload, sellerUid);
 
     final item = MarketItem(
       id: '',
@@ -583,7 +600,8 @@ class CommunityService {
       price: price,
       category: category,
       condition: condition,
-      imageUrl: imageUrl,
+      imageUrl: uploadedUrls.isNotEmpty ? uploadedUrls.first : null,
+      imageUrls: uploadedUrls,
       city: city.trim(),
       isSold: false,
       createdAt: DateTime.now(),
@@ -592,9 +610,129 @@ class CommunityService {
     await _marketItemsCol.add(item.toMap());
   }
 
+  /// Update an existing market item (preserves sellerUid and createdAt per Firestore rules)
+  Future<void> updateMarketItem({
+    required String itemId,
+    required String sellerUid,
+    required String title,
+    required String description,
+    required double price,
+    required String category,
+    required String condition,
+    required String city,
+    String? existingImageUrl,
+    List<String> existingImageUrls = const [],
+    File? newImageFile,
+    List<File> newImageFiles = const [],
+  }) async {
+    final finalUrls = <String>[
+      if (existingImageUrls.isNotEmpty)
+        ...existingImageUrls
+      else if (existingImageUrl != null && existingImageUrl.isNotEmpty)
+        existingImageUrl,
+    ];
+
+    final remainingSlots = (6 - finalUrls.length).clamp(0, 6);
+    final filesToUpload = <File>[
+      if (newImageFile != null) newImageFile,
+      ...newImageFiles,
+    ].take(remainingSlots).toList();
+
+    final newUrls = await _uploadMarketImages(filesToUpload, sellerUid);
+    finalUrls.addAll(newUrls);
+
+    await _marketItemsCol.doc(itemId).update({
+      'title': title.trim(),
+      'description': description.trim(),
+      'price': price,
+      'category': category,
+      'condition': condition,
+      'city': city.trim(),
+      'imageUrl': finalUrls.isNotEmpty ? finalUrls.first : null,
+      'imageUrls': finalUrls,
+    });
+  }
+
+  /// Update listing status ('Available', 'Reserved', 'Sold Out')
+  Future<void> updateMarketItemStatus(String itemId, String status) async {
+    final isSold = status == 'Sold Out';
+    try {
+      await _marketItemsCol.doc(itemId).update({
+        'status': status,
+        'isSold': isSold,
+      });
+    } on FirebaseException catch (e) {
+      if (e.code == 'permission-denied' && status != 'Reserved') {
+        await _marketItemsCol.doc(itemId).update({'isSold': isSold});
+      } else {
+        rethrow;
+      }
+    }
+  }
+
+  /// Soft-delete a market listing (keeps record, media, and chats in Firestore)
+  Future<void> softDeleteMarketItem(String itemId) async {
+    await _marketItemsCol.doc(itemId).update({'status': 'Deleted'});
+  }
+
   /// Mark an item as sold
   Future<void> markItemAsSold(String itemId) async {
-    await _marketItemsCol.doc(itemId).update({'isSold': true});
+    await updateMarketItemStatus(itemId, 'Sold Out');
+  }
+
+  /// Report a market listing
+  Future<void> reportMarketItem({
+    required String itemId,
+    required String itemTitle,
+    required String sellerUid,
+    required String reporterUid,
+    required String reporterName,
+    required String reason,
+    String? details,
+  }) async {
+    final extra = (details ?? '').trim();
+    final descBuffer = StringBuffer()
+      ..writeln('Reason: $reason')
+      ..writeln('Listing ID: $itemId')
+      ..writeln('Listing Title: $itemTitle')
+      ..writeln('Seller UID: $sellerUid')
+      ..writeln('Reported by: $reporterName (UID: $reporterUid)');
+    if (extra.isNotEmpty) {
+      descBuffer.writeln('Details: $extra');
+    }
+
+    await _firestore.collection('bug_reports').add({
+      'title': '[Market Report] $reason - $itemTitle',
+      'description': descBuffer.toString().trim(),
+      'contact': 'market_report',
+      'userId': reporterUid,
+      'attachments': <String>[],
+      'createdAt': FieldValue.serverTimestamp(),
+      'category': 'Market Report',
+      'userName': reporterName,
+    });
+  }
+
+  static String _favoritesPrefKey(String uid) => 'market_favorites_$uid';
+
+  Future<Set<String>> getFavoriteMarketItemIds(String uid) async {
+    final prefs = await SharedPreferences.getInstance();
+    final list = prefs.getStringList(_favoritesPrefKey(uid)) ?? const <String>[];
+    return list.toSet();
+  }
+
+  Future<bool> toggleFavoriteMarketItem(String uid, String itemId) async {
+    final prefs = await SharedPreferences.getInstance();
+    final key = _favoritesPrefKey(uid);
+    final current = (prefs.getStringList(key) ?? const <String>[]).toSet();
+    final isNowFavorite = !current.contains(itemId);
+    if (isNowFavorite) {
+      current.add(itemId);
+    } else {
+      current.remove(itemId);
+    }
+    await prefs.setStringList(key, current.toList());
+    return isNowFavorite;
   }
 
   // ==========================================
@@ -952,6 +1090,60 @@ class CommunityService {
     }
   }
 
+  /// Get or create a dedicated Marketplace Seller Chat thread (no friend request required)
+  Future<String> getOrCreateMarketChat({
+    required MarketItem item,
+    required CommunityProfile buyer,
+  }) async {
+    final memberUids = [buyer.uid, item.sellerUid]..sort();
+    final safeItemId = item.id.replaceAll('_', '');
+    final chatId = 'mkt_${safeItemId}_${memberUids[0]}_${memberUids[1]}';
+    final docRef = _directChatsCol.doc(chatId);
+    final existing = await docRef.get();
+
+    if (!existing.exists) {
+      await docRef.set({
+        'memberUids': memberUids,
+        'memberNames': {
+          buyer.uid: buyer.displayName,
+          item.sellerUid: item.sellerName,
+        },
+        'memberGenders': {
+          buyer.uid: buyer.gender,
+          item.sellerUid: item.sellerGender,
+        },
+        'memberAvatars': {
+          buyer.uid: buyer.avatarUrl,
+          item.sellerUid: item.sellerAvatar,
+        },
+        'lastMessage': '🏷️ Inquiry about ${item.title}',
+        'lastMessageTime': FieldValue.serverTimestamp(),
+        'lastSenderUid': buyer.uid,
+      });
+    }
+    return chatId;
+  }
+
+  /// Stream marketplace chat threads for a specific item & seller/buyer
+  Stream<List<DirectChatThread>> streamMarketChatsForItem({
+    required String itemId,
+    required String uid,
+  }) {
+    final safeItemId = itemId.replaceAll('_', '');
+    final prefix = 'mkt_${safeItemId}_';
+    return _directChatsCol
+        .where('memberUids', arrayContains: uid)
+        .snapshots()
+        .map((snapshot) {
+      final list = snapshot.docs
+          .where((doc) => doc.id.startsWith(prefix))
+          .map((doc) => DirectChatThread.fromDoc(doc))
+          .toList();
+      list.sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
+      return list;
+    });
+  }
+
   /// Stream user's direct chat threads (Index-free, in-memory sorted)
   Stream<List<DirectChatThread>> streamDirectChats(String uid) {
     return _directChatsCol
@@ -960,7 +1152,7 @@ class CommunityService {
         .map((snapshot) {
       final list = snapshot.docs
           .map((doc) => DirectChatThread.fromDoc(doc))
-          .where((chat) => !chat.isHiddenFor(uid))
+          .where((chat) => !chat.id.startsWith('mkt_') && !chat.isHiddenFor(uid))
           .toList();
       list.sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
       return list;
@@ -1136,10 +1328,19 @@ class CommunityService {
       final parts = chatId.split('_');
       if (parts.length == 2) {
         targetUid = parts[0] == senderUid ? parts[1] : parts[0];
+      } else {
+        final chatSnap = await _directChatsCol.doc(chatId).get();
+        final members = List<String>.from(
+          (chatSnap.data() as Map<String, dynamic>?)?['memberUids'] ?? const [],
+        );
+        targetUid = members.firstWhere(
+          (id) => id != senderUid,
+          orElse: () => '',
+        );
       }
     }
 
-    if (targetUid != null && targetUid.isNotEmpty && targetUid != senderUid) {
+    if (targetUid.isNotEmpty && targetUid != senderUid) {
       final notifRef = _firestore.collection('notifications').doc();
       batch.set(notifRef, {
         'userId': targetUid,

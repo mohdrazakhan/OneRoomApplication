@@ -13,9 +13,20 @@ class MarketItem {
   final String category; // 'Furniture', 'Appliances', 'Kitchen', 'Electronics', 'Bedding', 'Other'
   final String condition; // 'Like New', 'Gently Used', 'Fair'
   final String? imageUrl;
+  final List<String> imageUrls;
   final String city;
   final bool isSold;
+  final String status; // 'Available', 'Reserved', 'Sold Out'
   final DateTime createdAt;
+
+  List<String> get allImages {
+    if (imageUrls.isNotEmpty) return imageUrls;
+    if (imageUrl != null && imageUrl!.isNotEmpty) return [imageUrl!];
+    return const [];
+  }
+
+  bool get isSoldOut => isSold || status == 'Sold Out';
+  bool get isDeleted => status == 'Deleted';
 
   MarketItem({
     required this.id,
@@ -29,13 +40,29 @@ class MarketItem {
     required this.category,
     required this.condition,
     this.imageUrl,
+    List<String>? imageUrls,
     required this.city,
     this.isSold = false,
+    String? status,
     required this.createdAt,
-  });
+  }) : imageUrls = imageUrls ?? (imageUrl != null ? [imageUrl] : const []),
+       status = (status != null && status.isNotEmpty)
+           ? status
+           : (isSold ? 'Sold Out' : 'Available');
 
   factory MarketItem.fromDoc(DocumentSnapshot doc) {
     final data = doc.data() as Map<String, dynamic>? ?? {};
+    final primaryUrl = data['imageUrl'] as String?;
+    final rawUrls = data['imageUrls'];
+    final parsedUrls = rawUrls is List
+        ? rawUrls
+              .map((e) => e?.toString() ?? '')
+              .where((e) => e.isNotEmpty)
+              .toList()
+        : (primaryUrl != null && primaryUrl.isNotEmpty
+              ? <String>[primaryUrl]
+              : <String>[]);
+
     return MarketItem(
       id: doc.id,
       sellerUid: (data['sellerUid'] ?? '').toString(),
@@ -49,14 +76,17 @@ class MarketItem {
           : (data['price'] ?? 0.0),
       category: (data['category'] ?? 'Other').toString(),
       condition: (data['condition'] ?? 'Gently Used').toString(),
-      imageUrl: data['imageUrl'] as String?,
+      imageUrl: primaryUrl ?? (parsedUrls.isNotEmpty ? parsedUrls.first : null),
+      imageUrls: parsedUrls,
       city: (data['city'] ?? '').toString(),
       isSold: data['isSold'] ?? false,
+      status: data['status']?.toString(),
       createdAt: (data['createdAt'] as Timestamp?)?.toDate() ?? DateTime.now(),
     );
   }
 
   Map<String, dynamic> toMap() {
+    final urls = allImages;
     return {
       'sellerUid': sellerUid,
       'sellerName': sellerName,
@@ -67,9 +97,11 @@ class MarketItem {
       'price': price,
       'category': category,
       'condition': condition,
-      'imageUrl': imageUrl,
+      'imageUrl': urls.isNotEmpty ? urls.first : imageUrl,
+      'imageUrls': urls,
       'city': city,
       'isSold': isSold,
+      'status': status,
       'createdAt': Timestamp.fromDate(createdAt),
     };
   }

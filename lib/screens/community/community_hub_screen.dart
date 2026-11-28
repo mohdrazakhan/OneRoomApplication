@@ -9,6 +9,8 @@ import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:geolocator/geolocator.dart';
+import 'package:geocoding/geocoding.dart';
 
 import '../../models/community_profile.dart';
 import '../../models/community_message.dart';
@@ -22,6 +24,8 @@ import '../../services/community_service.dart';
 import '../../providers/auth_provider.dart';
 import 'post_market_item_sheet.dart';
 import 'direct_chat_screen.dart';
+import 'market_item_detail_screen.dart';
+import '../../widgets/dashboard_tutorial_overlay.dart';
 
 class CommunityHubScreen extends StatefulWidget {
   final CommunityProfile userProfile;
@@ -82,17 +86,53 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
     return parseCommunityRole(_currentProfile.role, email: email);
   }
 
-  // Flea Market Filter
+  // Flea Market Search & Filters
   String _selectedCategory = 'All';
+  String _selectedCondition = 'All';
+  String _selectedSort = 'Newest';
+  bool _onlyAvailable = false;
+  bool _onlyMyListings = false;
+  bool _userHasPostedMarketItem = false;
+
+  // First-time Community coach-mark tutorial
+  bool _showCommunityTutorial = false;
+  final GlobalKey _communityThemeKey = GlobalKey();
+  final GlobalKey _communityProfileKey = GlobalKey();
+  final GlobalKey _communityTabChatKey = GlobalKey();
+  final GlobalKey _communityTabMarketKey = GlobalKey();
+  final GlobalKey _communityTabFriendsKey = GlobalKey();
+  final GlobalKey _communityInputKey = GlobalKey();
+  final TextEditingController _marketSearchController = TextEditingController();
+  String _marketSearchQuery = '';
+  Set<String> _favoriteMarketIds = {};
+  String? _userCityHint;
+  String? _userPinHint;
+  bool _isDetectingNearest = false;
 
   final List<String> _categories = [
     'All',
+    'Saved',
     'Furniture',
     'Appliances',
     'Kitchen',
     'Electronics',
     'Bedding',
     'Other',
+  ];
+
+  static const List<String> _marketConditions = [
+    'All',
+    'Like New',
+    'Gently Used',
+    'Fair',
+    'Worst',
+  ];
+
+  static const List<String> _marketSortOptions = [
+    'Newest',
+    'Price: Low to High',
+    'Price: High to Low',
+    'Nearest to Me',
   ];
 
   // Preset 3D / Lounge Avatars for quick selection
@@ -137,9 +177,13 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
     // Load persistent theme preference (Light by default)
     _loadThemePreference();
 
-    // Load deleted-for-me messages & hidden users
+    // Load deleted-for-me messages, hidden users, and market favorites
     _loadDeletedMessages();
     _loadHiddenUsers();
+    _loadMarketFavorites();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkAndShowCommunityTutorial();
+    });
 
     // Listen to real-time profile updates (role changes, moderation status)
     _profileSub = _communityService
@@ -199,6 +243,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
     _tabController.dispose();
     _poolMsgController.dispose();
     _poolScrollController.dispose();
+    _marketSearchController.dispose();
     super.dispose();
   }
 
@@ -4922,6 +4967,27 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
     );
   }
 
+  Future<void> _checkAndShowCommunityTutorial() async {
+    final uid = _currentProfile.uid.isNotEmpty ? _currentProfile.uid : 'guest';
+    final prefs = await SharedPreferences.getInstance();
+    final seen = prefs.getBool('community_tutorial_seen_$uid') ?? false;
+    if (!seen && mounted) {
+      await Future.delayed(const Duration(milliseconds: 450));
+      if (mounted) {
+        setState(() => _showCommunityTutorial = true);
+      }
+    }
+  }
+
+  Future<void> _dismissCommunityTutorial() async {
+    final uid = _currentProfile.uid.isNotEmpty ? _currentProfile.uid : 'guest';
+    if (mounted) {
+      setState(() => _showCommunityTutorial = false);
+    }
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool('community_tutorial_seen_$uid', true);
+  }
+
   // ==========================================
   // BUILD MAIN SCREEN
   // ==========================================
@@ -4934,7 +5000,9 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
           _clearSelection();
         }
       },
-      child: Scaffold(
+      child: Stack(
+        children: [
+          Scaffold(
         backgroundColor: _bgColor,
         body: SafeArea(
           bottom: false,
@@ -5092,6 +5160,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
 
                       // Dark Mode / Light Mode Moon-Sun Toggle (Light default, remembers selection)
                       IconButton(
+                        key: _communityThemeKey,
                         tooltip: _isDarkMode
                             ? 'Switch to Light Mode'
                             : 'Switch to Dark Mode',
@@ -5119,6 +5188,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
 
                       // Profile & Help Icon Button
                       GestureDetector(
+                        key: _communityProfileKey,
                         onTap: _showProfileAndHelpSheet,
                         child: _buildCommunityAvatar(
                           avatarUrl: _currentProfile.avatarUrl,
@@ -5162,9 +5232,10 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                     ],
                   ),
                   dividerColor: Colors.transparent,
-                  tabs: const [
+                  tabs: [
                     Tab(
-                      child: Row(
+                      key: _communityTabChatKey,
+                      child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(Icons.forum_rounded, size: 16),
@@ -5178,7 +5249,8 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                       ),
                     ),
                     Tab(
-                      child: Row(
+                      key: _communityTabMarketKey,
+                      child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(Icons.shopping_bag_rounded, size: 16),
@@ -5192,7 +5264,8 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                       ),
                     ),
                     Tab(
-                      child: Row(
+                      key: _communityTabFriendsKey,
+                      child: const Row(
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
                           Icon(Icons.people_alt_rounded, size: 16),
@@ -5279,6 +5352,64 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
           ],
         ),
         ),
+      ),
+          if (_showCommunityTutorial)
+            DashboardTutorialOverlay(
+              steps: [
+                DashboardTutorialStep(
+                  targetKey: _communityTabChatKey,
+                  icon: Icons.forum_rounded,
+                  title: 'Community Chat',
+                  description:
+                      'Chat openly with OneRoom roommates, reply to messages, or tap any user to connect privately.',
+                  borderRadius: 20,
+                ),
+                DashboardTutorialStep(
+                  targetKey: _communityTabMarketKey,
+                  icon: Icons.shopping_bag_rounded,
+                  title: 'Flea Market',
+                  description:
+                      'Buy & sell furniture, appliances, and room essentials nearby. Filter by price, distance, or saved items.',
+                  borderRadius: 20,
+                ),
+                DashboardTutorialStep(
+                  targetKey: _communityTabFriendsKey,
+                  icon: Icons.people_alt_rounded,
+                  title: 'Friends & Requests',
+                  description:
+                      'Manage friend requests and chat privately 1-on-1 with roommates you connect with.',
+                  borderRadius: 20,
+                ),
+                if (_tabController.index == 0)
+                  DashboardTutorialStep(
+                    targetKey: _communityInputKey,
+                    icon: Icons.send_rounded,
+                    title: 'Join the Conversation',
+                    description:
+                        'Type here to share a message with the community or ask roommates for recommendations.',
+                    borderRadius: 24,
+                  ),
+                DashboardTutorialStep(
+                  targetKey: _communityThemeKey,
+                  icon: Icons.nightlight_round,
+                  title: 'Light & Dark Mode',
+                  description:
+                      'Switch between Light and Dark themes anytime for comfortable reading day or night.',
+                  borderRadius: 18,
+                ),
+                DashboardTutorialStep(
+                  targetKey: _communityProfileKey,
+                  icon: Icons.person_outline_rounded,
+                  title: 'Profile, Ghost Mode & Help',
+                  description:
+                      'Customize your community avatar, toggle anonymous Ghost Mode, or reach Community Help & Rules.',
+                  borderRadius: 20,
+                ),
+              ],
+              onComplete: _dismissCommunityTutorial,
+              onSkip: _dismissCommunityTutorial,
+            ),
+        ],
       ),
     );
   }
@@ -6014,6 +6145,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
         // Bottom Input Bar (Clean, Crisp, High Contrast - No Blurry White)
         SafeArea(
           child: Container(
+            key: _communityInputKey,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
             decoration: BoxDecoration(
               color: _surfaceColor,
@@ -6120,58 +6252,195 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
       ),
       body: Column(
         children: [
-          // Category selector chips
-          SizedBox(
-            height: 52,
-            child: ListView.builder(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-              itemCount: _categories.length,
-              itemBuilder: (context, index) {
-                final cat = _categories[index];
-                final isSelected = _selectedCategory == cat;
-                return Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                  child: _buildClayContainer(
-                    borderRadius: 16,
-                    depth: isSelected ? 4 : 2,
-                    color: isSelected
-                        ? _accentColor.withValues(
-                            alpha: _isDarkMode ? 0.35 : 0.18)
-                        : _surfaceVariant,
-                    padding: const EdgeInsets.symmetric(
-                        horizontal: 14, vertical: 6),
-                    onTap: () => setState(() => _selectedCategory = cat),
-                    child: Center(
-                      child: Text(
-                        cat,
-                        style: TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: isSelected
-                              ? FontWeight.bold
-                              : FontWeight.normal,
-                          color: isSelected ? _accentColor : _textSecondary,
+          // Search Bar + Side Filter Button
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 6),
+            child: Row(
+              children: [
+                Expanded(
+                  child: SizedBox(
+                    height: 42,
+                    child: _buildClayContainer(
+                      borderRadius: 14,
+                      depth: 2,
+                      color: _surfaceVariant,
+                      padding: const EdgeInsets.symmetric(horizontal: 10),
+                      child: Center(
+                        child: TextField(
+                          controller: _marketSearchController,
+                          onChanged: (val) =>
+                              setState(() => _marketSearchQuery = val.trim()),
+                          style: TextStyle(color: _textPrimary, fontSize: 13),
+                          decoration: InputDecoration(
+                            isDense: true,
+                            filled: false,
+                            contentPadding:
+                                const EdgeInsets.symmetric(vertical: 8),
+                            hintText: 'Search items, city, PIN...',
+                            hintStyle: TextStyle(
+                              color: _textSecondary,
+                              fontSize: 12.5,
+                            ),
+                            border: InputBorder.none,
+                            enabledBorder: InputBorder.none,
+                            focusedBorder: InputBorder.none,
+                            prefixIcon: Icon(
+                              Icons.search_rounded,
+                              color: _textSecondary,
+                              size: 18,
+                            ),
+                            prefixIconConstraints: const BoxConstraints(
+                              minWidth: 30,
+                              minHeight: 30,
+                            ),
+                            suffixIcon: _marketSearchQuery.isNotEmpty
+                                ? IconButton(
+                                    padding: EdgeInsets.zero,
+                                    constraints: const BoxConstraints(
+                                      minWidth: 28,
+                                      minHeight: 28,
+                                    ),
+                                    icon: Icon(
+                                      Icons.close_rounded,
+                                      size: 16,
+                                      color: _textSecondary,
+                                    ),
+                                    onPressed: () {
+                                      _marketSearchController.clear();
+                                      setState(() => _marketSearchQuery = '');
+                                    },
+                                  )
+                                : null,
+                          ),
                         ),
                       ),
                     ),
                   ),
-                );
-              },
+                ),
+                const SizedBox(width: 10),
+                Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    SizedBox(
+                      height: 42,
+                      child: _buildClayContainer(
+                        borderRadius: 14,
+                        depth: _hasActiveMarketFilters ? 4 : 2,
+                        color: _hasActiveMarketFilters
+                            ? _accentColor.withValues(
+                                alpha: _isDarkMode ? 0.35 : 0.16,
+                              )
+                            : _surfaceVariant,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        onTap: _showMarketFilterSheet,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.tune_rounded,
+                              color: _hasActiveMarketFilters
+                                  ? _accentColor
+                                  : _textPrimary,
+                              size: 18,
+                            ),
+                            const SizedBox(width: 6),
+                            Text(
+                              'Filter',
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                fontWeight: FontWeight.w700,
+                                color: _hasActiveMarketFilters
+                                    ? _accentColor
+                                    : _textPrimary,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                    if (_hasActiveMarketFilters)
+                      Positioned(
+                        top: -2,
+                        right: -2,
+                        child: Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: _accentColor,
+                            shape: BoxShape.circle,
+                            border: Border.all(
+                              color: _surfaceColor,
+                              width: 1.5,
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ],
             ),
           ),
 
           // Items Grid
           Expanded(
             child: StreamBuilder<List<MarketItem>>(
-              stream: _communityService.streamMarketItems(
-                category: _selectedCategory,
-              ),
+              stream: _communityService.streamMarketItems(),
               builder: (context, snapshot) {
                 if (snapshot.connectionState == ConnectionState.waiting) {
                   return const Center(child: CircularProgressIndicator());
                 }
 
-                final items = snapshot.data ?? [];
+                final allItems = snapshot.data ?? const <MarketItem>[];
+                _userHasPostedMarketItem = allItems.any(
+                  (item) => item.sellerUid == _currentProfile.uid,
+                );
+
+                var items = List<MarketItem>.from(allItems);
+                if (_selectedCategory == 'Saved') {
+                  items = items
+                      .where((item) => _favoriteMarketIds.contains(item.id))
+                      .toList();
+                } else if (_selectedCategory != 'All') {
+                  items = items
+                      .where((item) => item.category == _selectedCategory)
+                      .toList();
+                }
+                if (_onlyMyListings && _userHasPostedMarketItem) {
+                  items = items
+                      .where((item) => item.sellerUid == _currentProfile.uid)
+                      .toList();
+                }
+                if (_selectedCondition != 'All') {
+                  items = items
+                      .where((item) => item.condition == _selectedCondition)
+                      .toList();
+                }
+                if (_onlyAvailable) {
+                  items = items
+                      .where((item) =>
+                          !item.isSoldOut && item.status == 'Available')
+                      .toList();
+                }
+                if (_marketSearchQuery.isNotEmpty) {
+                  final q = _marketSearchQuery.toLowerCase();
+                  items = items.where((item) {
+                    return item.title.toLowerCase().contains(q) ||
+                        item.description.toLowerCase().contains(q) ||
+                        item.city.toLowerCase().contains(q) ||
+                        item.category.toLowerCase().contains(q);
+                  }).toList();
+                }
+
+                if (_selectedSort == 'Price: Low to High') {
+                  items.sort((a, b) => a.price.compareTo(b.price));
+                } else if (_selectedSort == 'Price: High to Low') {
+                  items.sort((a, b) => b.price.compareTo(a.price));
+                } else if (_selectedSort == 'Nearest to Me') {
+                  items.sort(
+                    (a, b) =>
+                        _nearestScore(a.city).compareTo(_nearestScore(b.city)),
+                  );
+                }
                 if (items.isEmpty) {
                   return Center(
                     child: Padding(
@@ -6232,37 +6501,612 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
     );
   }
 
+  bool get _hasActiveMarketFilters =>
+      _selectedCategory != 'All' ||
+      _selectedCondition != 'All' ||
+      _selectedSort != 'Newest' ||
+      _onlyAvailable ||
+      (_onlyMyListings && _userHasPostedMarketItem);
+
+  Future<void> _loadMarketFavorites() async {
+    final ids = await _communityService.getFavoriteMarketItemIds(
+      _currentProfile.uid,
+    );
+    if (mounted) {
+      setState(() => _favoriteMarketIds = ids);
+    }
+  }
+
+  Future<void> _toggleMarketFavorite(String itemId) async {
+    final isNowFav = await _communityService.toggleFavoriteMarketItem(
+      _currentProfile.uid,
+      itemId,
+    );
+    if (!mounted) return;
+    setState(() {
+      if (isNowFav) {
+        _favoriteMarketIds.add(itemId);
+      } else {
+        _favoriteMarketIds.remove(itemId);
+      }
+    });
+  }
+
+  Future<void> _detectUserLocationForSort() async {
+    if (_isDetectingNearest) return;
+    setState(() => _isDetectingNearest = true);
+    try {
+      var permission = await Geolocator.checkPermission();
+      if (permission == LocationPermission.denied) {
+        permission = await Geolocator.requestPermission();
+      }
+      if (permission == LocationPermission.denied ||
+          permission == LocationPermission.deniedForever) {
+        return;
+      }
+      var pos = await Geolocator.getLastKnownPosition();
+      pos ??= await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.medium,
+          timeLimit: Duration(seconds: 6),
+        ),
+      );
+      final placemarks = await Geocoding().placemarkFromCoordinates(
+        pos.latitude,
+        pos.longitude,
+      );
+      if (placemarks.isNotEmpty && mounted) {
+        final p = placemarks.first;
+        final pin = (p.postalCode ?? '').replaceAll(RegExp(r'\D'), '').trim();
+        final city = (p.locality ?? p.subLocality ?? p.administrativeArea ?? '')
+            .trim()
+            .toLowerCase();
+        setState(() {
+          if (pin.isNotEmpty) _userPinHint = pin;
+          if (city.isNotEmpty) _userCityHint = city;
+        });
+      }
+    } catch (e) {
+      debugPrint('Nearest sort location error: $e');
+    } finally {
+      if (mounted) setState(() => _isDetectingNearest = false);
+    }
+  }
+
+  int _nearestScore(String itemCity) {
+    final lower = itemCity.toLowerCase();
+    if (_userPinHint != null &&
+        _userPinHint!.isNotEmpty &&
+        lower.contains(_userPinHint!)) {
+      return 0;
+    }
+    if (_userCityHint != null &&
+        _userCityHint!.isNotEmpty &&
+        lower.contains(_userCityHint!)) {
+      return 1;
+    }
+    final userPinNum = int.tryParse(_userPinHint ?? '');
+    final itemPinMatch = RegExp(r'\b(\d{5,6})\b').firstMatch(lower);
+    final itemPinNum = itemPinMatch != null
+        ? int.tryParse(itemPinMatch.group(1)!)
+        : null;
+    if (userPinNum != null && itemPinNum != null) {
+      return 10 + (userPinNum - itemPinNum).abs();
+    }
+    return 9999999;
+  }
+
+  void _showMarketFilterSheet() {
+    var tempCategory = _selectedCategory;
+    var tempCondition = _selectedCondition;
+    var tempSort = _selectedSort;
+    var tempOnlyAvailable = _onlyAvailable;
+    var tempOnlyMyListings = _onlyMyListings;
+
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Filter',
+      barrierColor: Colors.black54,
+      transitionDuration: const Duration(milliseconds: 260),
+      pageBuilder: (ctx, _, __) {
+        final drawerWidth =
+            (MediaQuery.of(ctx).size.width * 0.80).clamp(260.0, 330.0);
+        return Align(
+          alignment: Alignment.centerRight,
+          child: Material(
+            color: Colors.transparent,
+            child: StatefulBuilder(
+              builder: (ctx, setSheetState) {
+                Widget buildSectionTitle(String title) {
+                  return Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 6),
+                    child: Text(
+                      title.toUpperCase(),
+                      style: TextStyle(
+                        fontSize: 11,
+                        letterSpacing: 0.8,
+                        fontWeight: FontWeight.w800,
+                        color: _textSecondary,
+                      ),
+                    ),
+                  );
+                }
+
+                Widget buildOptionTile({
+                  required String label,
+                  required bool selected,
+                  required VoidCallback onTap,
+                  IconData? icon,
+                  Color? iconColor,
+                }) {
+                  return InkWell(
+                    onTap: onTap,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 11,
+                      ),
+                      color: selected
+                          ? _accentColor.withValues(alpha: 0.08)
+                          : Colors.transparent,
+                      child: Row(
+                        children: [
+                          if (icon != null) ...[
+                            Icon(
+                              icon,
+                              size: 18,
+                              color: iconColor ??
+                                  (selected ? _accentColor : _textSecondary),
+                            ),
+                            const SizedBox(width: 10),
+                          ],
+                          Expanded(
+                            child: Text(
+                              label,
+                              style: TextStyle(
+                                fontSize: 13.5,
+                                fontWeight: selected
+                                    ? FontWeight.w700
+                                    : FontWeight.w500,
+                                color: selected ? _accentColor : _textPrimary,
+                              ),
+                            ),
+                          ),
+                          Icon(
+                            selected
+                                ? Icons.radio_button_checked_rounded
+                                : Icons.radio_button_off_rounded,
+                            size: 19,
+                            color: selected
+                                ? _accentColor
+                                : _textSecondary.withValues(alpha: 0.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
+                }
+
+                IconData sortIcon(String opt) {
+                  switch (opt) {
+                    case 'Price: Low to High':
+                      return Icons.arrow_upward_rounded;
+                    case 'Price: High to Low':
+                      return Icons.arrow_downward_rounded;
+                    case 'Nearest to Me':
+                      return Icons.near_me_outlined;
+                    default:
+                      return Icons.schedule_rounded;
+                  }
+                }
+
+                return Container(
+                  width: drawerWidth,
+                  height: double.infinity,
+                  decoration: BoxDecoration(
+                    borderRadius: const BorderRadius.horizontal(
+                      left: Radius.circular(24),
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        blurRadius: 20,
+                        offset: const Offset(-4, 0),
+                      ),
+                    ],
+                  ),
+                  child: Material(
+                    color: _surfaceColor,
+                    borderRadius: const BorderRadius.horizontal(
+                      left: Radius.circular(24),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: SafeArea(
+                    child: Column(
+                      children: [
+                        // Header
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 10, 10),
+                          child: Row(
+                            children: [
+                              Icon(Icons.tune_rounded, color: _accentColor),
+                              const SizedBox(width: 8),
+                              Text(
+                                'Sort & Filter',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: _textPrimary,
+                                ),
+                              ),
+                              const Spacer(),
+                              TextButton(
+                                onPressed: () {
+                                  setSheetState(() {
+                                    tempCategory = 'All';
+                                    tempCondition = 'All';
+                                    tempSort = 'Newest';
+                                    tempOnlyAvailable = false;
+                                    tempOnlyMyListings = false;
+                                  });
+                                },
+                                child: const Text('Reset'),
+                              ),
+                              IconButton(
+                                onPressed: () => Navigator.pop(ctx),
+                                icon: Icon(
+                                  Icons.close_rounded,
+                                  color: _textSecondary,
+                                  size: 20,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Divider(
+                          height: 1,
+                          color: _textSecondary.withValues(alpha: 0.15),
+                        ),
+
+                        // Scrollable List Sections
+                        Expanded(
+                          child: ListView(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            children: [
+                              buildSectionTitle('Sort By'),
+                              ..._marketSortOptions.map(
+                                (opt) => buildOptionTile(
+                                  label: opt,
+                                  icon: sortIcon(opt),
+                                  selected: tempSort == opt,
+                                  onTap: () {
+                                    setSheetState(() => tempSort = opt);
+                                    if (opt == 'Nearest to Me') {
+                                      _detectUserLocationForSort();
+                                    }
+                                  },
+                                ),
+                              ),
+                              Divider(
+                                height: 1,
+                                color: _textSecondary.withValues(alpha: 0.12),
+                              ),
+                              buildSectionTitle('Category / Type'),
+                              ..._categories.map(
+                                (cat) => buildOptionTile(
+                                  label: cat == 'Saved' ? 'Saved Favorites' : cat,
+                                  icon: cat == 'Saved'
+                                      ? Icons.favorite_rounded
+                                      : Icons.category_outlined,
+                                  iconColor: cat == 'Saved'
+                                      ? Colors.redAccent
+                                      : null,
+                                  selected: tempCategory == cat,
+                                  onTap: () =>
+                                      setSheetState(() => tempCategory = cat),
+                                ),
+                              ),
+                              Divider(
+                                height: 1,
+                                color: _textSecondary.withValues(alpha: 0.12),
+                              ),
+                              buildSectionTitle('Condition'),
+                              ..._marketConditions.map(
+                                (cond) => buildOptionTile(
+                                  label: cond,
+                                  selected: tempCondition == cond,
+                                  onTap: () =>
+                                      setSheetState(() => tempCondition = cond),
+                                ),
+                              ),
+                              Divider(
+                                height: 1,
+                                color: _textSecondary.withValues(alpha: 0.12),
+                              ),
+                              SwitchListTile(
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 4,
+                                ),
+                                title: Text(
+                                  'Available items only',
+                                  style: TextStyle(
+                                    fontSize: 13.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: _textPrimary,
+                                  ),
+                                ),
+                                value: tempOnlyAvailable,
+                                activeThumbColor: _accentColor,
+                                onChanged: (val) => setSheetState(
+                                  () => tempOnlyAvailable = val,
+                                ),
+                              ),
+                              if (_userHasPostedMarketItem)
+                                SwitchListTile(
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 16,
+                                    vertical: 4,
+                                  ),
+                                  title: Text(
+                                    'My listings only',
+                                    style: TextStyle(
+                                      fontSize: 13.5,
+                                      fontWeight: FontWeight.w600,
+                                      color: _textPrimary,
+                                    ),
+                                  ),
+                                  subtitle: Text(
+                                    'Show only products posted by you',
+                                    style: TextStyle(
+                                      fontSize: 11.5,
+                                      color: _textSecondary,
+                                    ),
+                                  ),
+                                  value: tempOnlyMyListings,
+                                  activeThumbColor: _accentColor,
+                                  onChanged: (val) => setSheetState(
+                                    () => tempOnlyMyListings = val,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+
+                        // Sticky Apply Footer
+                        Container(
+                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
+                          decoration: BoxDecoration(
+                            color: _surfaceColor,
+                            border: Border(
+                              top: BorderSide(
+                                color: _textSecondary.withValues(alpha: 0.15),
+                              ),
+                            ),
+                          ),
+                          child: SizedBox(
+                            width: double.infinity,
+                            child: ElevatedButton(
+                              onPressed: () {
+                                setState(() {
+                                  _selectedCategory = tempCategory;
+                                  _selectedCondition = tempCondition;
+                                  _selectedSort = tempSort;
+                                  _onlyAvailable = tempOnlyAvailable;
+                                  _onlyMyListings = tempOnlyMyListings;
+                                });
+                                Navigator.pop(ctx);
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: _accentColor,
+                                foregroundColor: Colors.white,
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: 14,
+                                ),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                              ),
+                              child: const Text(
+                                'Apply Filters',
+                                style: TextStyle(fontWeight: FontWeight.w700),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  ),
+                );
+              },
+            ),
+          ),
+        );
+      },
+      transitionBuilder: (_, anim, __, child) {
+        final offsetAnim = Tween<Offset>(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(parent: anim, curve: Curves.easeOutCubic));
+        return SlideTransition(position: offsetAnim, child: child);
+      },
+    );
+  }
+
+  static const ColorFilter _grayscaleFilter = ColorFilter.matrix(<double>[
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0.2126, 0.7152, 0.0722, 0, 0,
+    0,      0,      0,      1, 0,
+  ]);
+
   Widget _buildMarketItemCard(MarketItem item) {
-    return _buildClayContainer(
-      borderRadius: 18,
-      depth: 4,
-      child: Column(
+    final isFav = _favoriteMarketIds.contains(item.id);
+    return GestureDetector(
+      onTap: () {
+        Navigator.push(
+          context,
+          MaterialPageRoute(
+            builder: (_) => MarketItemDetailScreen(
+              item: item,
+              currentProfile: _currentProfile,
+              initialIsFavorite: isFav,
+              onFavoriteChanged: (nextFav) {
+                if (!mounted) return;
+                setState(() {
+                  if (nextFav) {
+                    _favoriteMarketIds.add(item.id);
+                  } else {
+                    _favoriteMarketIds.remove(item.id);
+                  }
+                });
+              },
+              onChatWithSeller: () => _openMarketSellerChat(item),
+              onShowBuyerChats: () => _showMarketBuyerChatsSheet(item),
+            ),
+          ),
+        );
+      },
+      child: _buildClayContainer(
+        borderRadius: 18,
+        depth: 4,
+        child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Image / Placeholder
+          // Image / Placeholder + Edit badge for owner
           Expanded(
-            child: ClipRRect(
-              borderRadius:
-                  const BorderRadius.vertical(top: Radius.circular(18)),
-              child: Container(
-                color: _surfaceVariant,
-                width: double.infinity,
-                child: item.imageUrl != null
-                    ? Image.network(
-                        item.imageUrl!,
-                        fit: BoxFit.cover,
-                        errorBuilder: (_, __, ___) => const Center(
-                          child: Icon(Icons.broken_image_rounded),
+            child: Stack(
+              fit: StackFit.expand,
+              children: [
+                ColorFiltered(
+                  colorFilter: item.isSoldOut
+                      ? _grayscaleFilter
+                      : const ColorFilter.mode(
+                          Colors.transparent,
+                          BlendMode.dst,
                         ),
-                      )
-                    : Center(
-                        child: Icon(
-                          Icons.weekend_rounded,
-                          size: 38,
-                          color: _textSecondary,
+                  child: ClipRRect(
+                    borderRadius:
+                        const BorderRadius.vertical(top: Radius.circular(18)),
+                    child: Container(
+                      color: _surfaceVariant,
+                      width: double.infinity,
+                      child: item.allImages.length > 1
+                          ? _MarketCardImageSlider(images: item.allImages)
+                          : (item.imageUrl != null
+                                ? Image.network(
+                                    item.imageUrl!,
+                                    fit: BoxFit.cover,
+                                    errorBuilder: (_, __, ___) => const Center(
+                                      child: Icon(Icons.broken_image_rounded),
+                                    ),
+                                  )
+                                : Center(
+                                    child: Icon(
+                                      Icons.weekend_rounded,
+                                      size: 38,
+                                      color: _textSecondary,
+                                    ),
+                                  )),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  top: 8,
+                  left: 8,
+                  child: GestureDetector(
+                    onTap: () => _toggleMarketFavorite(item.id),
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.55),
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        isFav
+                            ? Icons.favorite_rounded
+                            : Icons.favorite_border_rounded,
+                        size: 15,
+                        color: isFav ? Colors.redAccent : Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+                if (item.status != 'Available')
+                  Positioned(
+                    bottom: 8,
+                    left: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 7,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: item.status == 'Sold Out'
+                            ? Colors.redAccent.withValues(alpha: 0.9)
+                            : Colors.orange.withValues(alpha: 0.9),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        item.status,
+                        style: const TextStyle(
+                          color: Colors.white,
+                          fontSize: 10,
+                          fontWeight: FontWeight.w700,
                         ),
                       ),
-              ),
+                    ),
+                  ),
+                if (item.sellerUid == _currentProfile.uid)
+                  Positioned(
+                    top: 8,
+                    right: 8,
+                    child: GestureDetector(
+                      onTap: () {
+                        showModalBottomSheet(
+                          context: context,
+                          isScrollControlled: true,
+                          backgroundColor: Colors.transparent,
+                          builder: (_) => PostMarketItemSheet(
+                            userProfile: _currentProfile,
+                            existingItem: item,
+                          ),
+                        );
+                      },
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.65),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.edit_rounded,
+                              size: 13,
+                              color: Colors.white,
+                            ),
+                            SizedBox(width: 4),
+                            Text(
+                              'Edit',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
             ),
           ),
 
@@ -6330,34 +7174,217 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                 ),
                 const SizedBox(height: 8),
 
-                // Contact Seller
+                // Contact Seller / Seller Buyer Chats
                 SizedBox(
                   width: double.infinity,
                   height: 32,
-                  child: ElevatedButton(
-                    onPressed: () => _showUserActionSheet(
-                      uid: item.sellerUid,
-                      name: item.sellerName,
-                      gender: item.sellerGender,
-                      avatar: item.sellerAvatar,
-                    ),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: _accentColor,
-                      foregroundColor: Colors.white,
-                      padding: EdgeInsets.zero,
-                      elevation: 1,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(10),
-                      ),
-                    ),
-                    child: const Text('Chat with Seller',
-                        style: TextStyle(fontSize: 11.5)),
-                  ),
+                  child: item.sellerUid == _currentProfile.uid
+                      ? OutlinedButton.icon(
+                          onPressed: () => _showMarketBuyerChatsSheet(item),
+                          icon: const Icon(Icons.forum_outlined, size: 14),
+                          label: const Text(
+                            'Buyer Chats',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: _accentColor,
+                            side: BorderSide(color: _accentColor),
+                            padding: EdgeInsets.zero,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                        )
+                      : ElevatedButton(
+                          onPressed: () => _openMarketSellerChat(item),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: _accentColor,
+                            foregroundColor: Colors.white,
+                            padding: EdgeInsets.zero,
+                            elevation: 1,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                          ),
+                          child: const Text(
+                            'Chat with Seller',
+                            style: TextStyle(fontSize: 11.5),
+                          ),
+                        ),
                 ),
               ],
             ),
           ),
         ],
+      ),
+      ),
+    );
+  }
+
+  Future<void> _openMarketSellerChat(MarketItem item) async {
+    try {
+      final chatId = await _communityService.getOrCreateMarketChat(
+        item: item,
+        buyer: _currentProfile,
+      );
+      if (!mounted) return;
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => DirectChatScreen(
+            chatId: chatId,
+            currentUid: _currentProfile.uid,
+            otherUserName: item.sellerName,
+            otherUserGender: item.sellerGender,
+            otherUserAvatar: item.sellerAvatar,
+            otherUid: item.sellerUid,
+            currentUserName: _currentProfile.displayName,
+            currentUserGender: _currentProfile.gender,
+            currentUserAvatar: _currentProfile.avatarUrl,
+            isDarkMode: _isDarkMode,
+            marketItem: item,
+          ),
+        ),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Could not open seller chat: $e')),
+      );
+    }
+  }
+
+  void _showMarketBuyerChatsSheet(MarketItem item) {
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: _surfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Buyer Chats • ${item.title}',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.bold,
+                  color: _textPrimary,
+                ),
+              ),
+              const SizedBox(height: 12),
+              StreamBuilder<List<DirectChatThread>>(
+                stream: _communityService.streamMarketChatsForItem(
+                  itemId: item.id,
+                  uid: _currentProfile.uid,
+                ),
+                builder: (context, snapshot) {
+                  if (snapshot.connectionState == ConnectionState.waiting) {
+                    return const Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Center(child: CircularProgressIndicator()),
+                    );
+                  }
+                  final chats = snapshot.data ?? [];
+                  if (chats.isEmpty) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 24),
+                      child: Center(
+                        child: Text(
+                          'No buyer messages yet.',
+                          style: TextStyle(color: _textSecondary),
+                        ),
+                      ),
+                    );
+                  }
+                  return ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 320),
+                    child: ListView.separated(
+                      shrinkWrap: true,
+                      itemCount: chats.length,
+                      separatorBuilder: (_, __) => const Divider(height: 1),
+                      itemBuilder: (context, index) {
+                        final thread = chats[index];
+                        final buyerUid = thread.memberUids.firstWhere(
+                          (u) => u != _currentProfile.uid,
+                          orElse: () => '',
+                        );
+                        final buyerName =
+                            thread.getOtherUserName(_currentProfile.uid);
+                        final buyerGender =
+                            thread.getOtherUserGender(_currentProfile.uid);
+                        final buyerAvatar =
+                            thread.getOtherUserAvatar(_currentProfile.uid);
+                        return ListTile(
+                          leading: CircleAvatar(
+                            backgroundColor:
+                                _accentColor.withValues(alpha: 0.14),
+                            backgroundImage: buyerAvatar != null
+                                ? NetworkImage(buyerAvatar)
+                                : null,
+                            child: buyerAvatar == null
+                                ? Text(
+                                    buyerName.isNotEmpty
+                                        ? buyerName[0].toUpperCase()
+                                        : 'B',
+                                    style: TextStyle(
+                                      color: _accentColor,
+                                      fontWeight: FontWeight.bold,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                          title: Text(
+                            buyerName,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w600,
+                              color: _textPrimary,
+                            ),
+                          ),
+                          subtitle: Text(
+                            thread.lastMessage,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: _textSecondary),
+                          ),
+                          trailing: Icon(
+                            Icons.chevron_right_rounded,
+                            color: _textSecondary,
+                          ),
+                          onTap: () {
+                            Navigator.pop(ctx);
+                            Navigator.push(
+                              context,
+                              MaterialPageRoute(
+                                builder: (_) => DirectChatScreen(
+                                  chatId: thread.id,
+                                  currentUid: _currentProfile.uid,
+                                  otherUserName: buyerName,
+                                  otherUserGender: buyerGender,
+                                  otherUserAvatar: buyerAvatar,
+                                  otherUid: buyerUid,
+                                  currentUserName: _currentProfile.displayName,
+                                  currentUserGender: _currentProfile.gender,
+                                  currentUserAvatar: _currentProfile.avatarUrl,
+                                  isDarkMode: _isDarkMode,
+                                  marketItem: item,
+                                ),
+                              ),
+                            );
+                          },
+                        );
+                      },
+                    ),
+                  );
+                },
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }
@@ -7377,6 +8404,69 @@ class _SwipeToReplyMessageState extends State<_SwipeToReplyMessage> {
           ),
         ],
       ),
+    );
+  }
+}
+
+class _MarketCardImageSlider extends StatefulWidget {
+  final List<String> images;
+
+  const _MarketCardImageSlider({required this.images});
+
+  @override
+  State<_MarketCardImageSlider> createState() => _MarketCardImageSliderState();
+}
+
+class _MarketCardImageSliderState extends State<_MarketCardImageSlider> {
+  int _activePage = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        PageView.builder(
+          itemCount: widget.images.length,
+          onPageChanged: (idx) => setState(() => _activePage = idx),
+          itemBuilder: (_, idx) => Image.network(
+            widget.images[idx],
+            fit: BoxFit.cover,
+            errorBuilder: (_, __, ___) => const Center(
+              child: Icon(Icons.broken_image_rounded),
+            ),
+          ),
+        ),
+        Positioned(
+          bottom: 8,
+          right: 8,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: Colors.black.withValues(alpha: 0.65),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(
+                  Icons.photo_library_rounded,
+                  size: 11,
+                  color: Colors.white,
+                ),
+                const SizedBox(width: 3),
+                Text(
+                  '${_activePage + 1}/${widget.images.length}',
+                  style: const TextStyle(
+                    color: Colors.white,
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
     );
   }
 }

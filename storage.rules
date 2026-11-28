@@ -79,6 +79,14 @@ service firebase.storage {
         (request.resource == null || (request.resource.size < 50 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'))));
     }
     
+    // Community Flea Market item images
+    match /community_market/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+                   && fileName.matches('market_[0-9]+_' + request.auth.uid + '\\.jpg')
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && request.resource.contentType.matches('image/.*')));
+    }
+
     // Default deny all other paths
     match /{allPaths=**} {
       allow read, write: if false;

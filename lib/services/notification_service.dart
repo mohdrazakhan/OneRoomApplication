@@ -315,6 +315,17 @@ class NotificationService {
     if (kIsWeb) return;
 
     final isDirectChat = message.data['type'] == 'direct_chat';
+    final isCommunityType =
+        isDirectChat ||
+        message.data['type'] == 'friend_request' ||
+        message.data['roomId'] == 'community';
+    if (isCommunityType) {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null && !(await _isCommunityNotificationEnabled(uid))) {
+        debugPrint('🔕 Suppressing community notification (user preference off)');
+        return;
+      }
+    }
     final chatId = message.data['chatId'];
     if (isDirectChat && chatId != null && chatId == activeDirectChatId) {
       debugPrint('🔕 Suppressing foreground notification — chat $chatId is open');
@@ -412,6 +423,20 @@ class NotificationService {
     );
   }
 
+  Future<bool> _isCommunityNotificationEnabled(String uid) async {
+    try {
+      final doc =
+          await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      final data = doc.data();
+      if (data == null) return true;
+      final pushEnabled = data['notificationsEnabled'] ?? true;
+      final communityEnabled = data['communityNotificationsEnabled'] ?? true;
+      return pushEnabled == true && communityEnabled == true;
+    } catch (_) {
+      return true;
+    }
+  }
+
   /// Start real-time Firestore listener for incoming notifications targeting current user
   void _startListeningToUserNotifications(String uid) {
     _firestoreNotificationsSub?.cancel();
@@ -422,7 +447,7 @@ class NotificationService {
         .collection('notifications')
         .where('userId', isEqualTo: uid)
         .snapshots()
-        .listen((snapshot) {
+        .listen((snapshot) async {
       if (!_initialLoadDone) {
         for (final doc in snapshot.docs) {
           _seenNotificationIds.add(doc.id);
@@ -445,6 +470,7 @@ class NotificationService {
 
           final type = data['type']?.toString();
           if (type == 'direct_chat') {
+            if (!(await _isCommunityNotificationEnabled(uid))) continue;
             final title = data['title']?.toString() ?? '💬 Private Message';
             final body = data['message']?.toString() ?? '';
             final payloadData = Map<String, dynamic>.from(data);
@@ -468,6 +494,7 @@ class NotificationService {
               );
             }
           } else if (type == 'friend_request') {
+            if (!(await _isCommunityNotificationEnabled(uid))) continue;
             final title =
                 data['title']?.toString() ?? '👋 Connection Request';
             final body = data['message']?.toString() ??

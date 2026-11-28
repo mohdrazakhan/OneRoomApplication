@@ -9,6 +9,9 @@ class DeepLinkService {
 
   DeepLinkService._internal();
 
+  String? _lastHandledRoomId;
+  DateTime? _lastHandledAt;
+
   /// Initialize and listen for deep links
   Future<void> initialize(BuildContext context) async {
     final navigator = Navigator.of(context);
@@ -54,6 +57,15 @@ class DeepLinkService {
     }
 
     if (roomId != null && roomId.isNotEmpty) {
+      final now = DateTime.now();
+      if (_lastHandledRoomId == roomId &&
+          _lastHandledAt != null &&
+          now.difference(_lastHandledAt!) < const Duration(seconds: 3)) {
+        return;
+      }
+      _lastHandledRoomId = roomId;
+      _lastHandledAt = now;
+
       debugPrint('Navigating to join room with ID: $roomId');
 
       // Navigate to join room screen with room ID

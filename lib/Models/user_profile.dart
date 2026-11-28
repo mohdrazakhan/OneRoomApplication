@@ -7,7 +7,9 @@ class UserProfile {
   final String? email;
   final String? photoUrl;
   final String? phoneNumber;
+  final bool phoneVerified;
   final String? tagline;
+  final String? gender;
   final DateTime? dateOfBirth;
   final List<String> joinedRooms; // optional list of roomIds
   final bool notificationsEnabled;
@@ -15,6 +17,7 @@ class UserProfile {
   final bool expenseRemindersEnabled;
   final bool chatNotificationsEnabled;
   final bool expensePaymentAlertsEnabled;
+  final bool communityNotificationsEnabled;
   final List<String> roomOrder; // Custom defined order of rooms
   final String subscriptionTier; // 'free', 'standard', 'plus'
 
@@ -28,7 +31,9 @@ class UserProfile {
     this.email,
     this.photoUrl,
     this.phoneNumber,
+    this.phoneVerified = false,
     this.tagline,
+    this.gender,
     this.dateOfBirth,
     List<String>? joinedRooms,
     this.notificationsEnabled = true,
@@ -36,6 +41,7 @@ class UserProfile {
     this.expenseRemindersEnabled = true,
     this.chatNotificationsEnabled = true,
     this.expensePaymentAlertsEnabled = true,
+    this.communityNotificationsEnabled = true,
     List<String>? roomOrder,
     this.subscriptionTier = 'free',
   }) : joinedRooms = joinedRooms ?? [],
@@ -72,7 +78,9 @@ class UserProfile {
       email: map['email'],
       photoUrl: map['photoUrl'],
       phoneNumber: map['phoneNumber'],
+      phoneVerified: map['phoneVerified'] ?? false,
       tagline: map['tagline'],
+      gender: map['gender'],
       dateOfBirth: map['dateOfBirth'] is Timestamp
           ? (map['dateOfBirth'] as Timestamp).toDate()
           : map['dateOfBirth'] is int
@@ -84,6 +92,8 @@ class UserProfile {
       expenseRemindersEnabled: map['expenseRemindersEnabled'] ?? true,
       chatNotificationsEnabled: map['chatNotificationsEnabled'] ?? true,
       expensePaymentAlertsEnabled: map['expensePaymentAlertsEnabled'] ?? true,
+      communityNotificationsEnabled:
+          map['communityNotificationsEnabled'] ?? true,
       roomOrder: List<String>.from(map['roomOrder'] ?? const []),
       subscriptionTier: tier,
     );
@@ -95,7 +105,9 @@ class UserProfile {
       'email': email,
       'photoUrl': photoUrl,
       'phoneNumber': phoneNumber,
+      'phoneVerified': phoneVerified,
       'tagline': tagline,
+      'gender': gender,
       'dateOfBirth': dateOfBirth != null
           ? Timestamp.fromDate(dateOfBirth!)
           : null,
@@ -105,6 +117,7 @@ class UserProfile {
       'expenseRemindersEnabled': expenseRemindersEnabled,
       'chatNotificationsEnabled': chatNotificationsEnabled,
       'expensePaymentAlertsEnabled': expensePaymentAlertsEnabled,
+      'communityNotificationsEnabled': communityNotificationsEnabled,
       'roomOrder': roomOrder,
       'subscriptionTier': subscriptionTier,
       'createdAt': FieldValue.serverTimestamp(),
@@ -118,7 +131,9 @@ class UserProfile {
     String? email,
     String? photoUrl,
     String? phoneNumber,
+    bool? phoneVerified,
     String? tagline,
+    String? gender,
     DateTime? dateOfBirth,
     List<String>? joinedRooms,
     bool? notificationsEnabled,
@@ -126,6 +141,7 @@ class UserProfile {
     bool? expenseRemindersEnabled,
     bool? chatNotificationsEnabled,
     bool? expensePaymentAlertsEnabled,
+    bool? communityNotificationsEnabled,
     List<String>? roomOrder,
     String? subscriptionTier,
   }) => UserProfile(
@@ -134,7 +150,9 @@ class UserProfile {
     email: email ?? this.email,
     photoUrl: photoUrl ?? this.photoUrl,
     phoneNumber: phoneNumber ?? this.phoneNumber,
+    phoneVerified: phoneVerified ?? this.phoneVerified,
     tagline: tagline ?? this.tagline,
+    gender: gender ?? this.gender,
     dateOfBirth: dateOfBirth ?? this.dateOfBirth,
     joinedRooms: joinedRooms ?? List<String>.from(this.joinedRooms),
     notificationsEnabled: notificationsEnabled ?? this.notificationsEnabled,
@@ -145,6 +163,8 @@ class UserProfile {
         chatNotificationsEnabled ?? this.chatNotificationsEnabled,
     expensePaymentAlertsEnabled:
         expensePaymentAlertsEnabled ?? this.expensePaymentAlertsEnabled,
+    communityNotificationsEnabled:
+        communityNotificationsEnabled ?? this.communityNotificationsEnabled,
     roomOrder: roomOrder ?? List<String>.from(this.roomOrder),
     subscriptionTier: subscriptionTier ?? this.subscriptionTier,
   );

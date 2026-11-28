@@ -120,7 +120,7 @@ class MyApp extends StatelessWidget {
     );
 
     return MaterialApp(
-      title: 'One-Room',
+      title: 'One Room',
       debugShowCheckedModeBanner: false,
       theme: baseTheme,
       navigatorKey: NavigationService().navigatorKey,
@@ -139,13 +139,34 @@ class MyApp extends StatelessWidget {
 
       // onGenerateRoute handles routes that need arguments (e.g., room id + name)
       onGenerateRoute: (settings) {
-        // Join room with optional roomId from deep link
+        // Join room with optional roomId from deep link (/join-room or /join/{code})
         if (settings.name == routeJoinRoom) {
           final args = settings.arguments as Map<String, dynamic>?;
           final roomId = args?['roomId'] as String?;
           return MaterialPageRoute(
             builder: (_) => JoinRoomScreen(roomId: roomId),
           );
+        }
+
+        if (settings.name != null) {
+          final uri = Uri.tryParse(settings.name!);
+          String? deepLinkRoomId;
+          if (uri != null) {
+            if (uri.scheme == 'oneroom' &&
+                uri.host == 'join' &&
+                uri.pathSegments.isNotEmpty) {
+              deepLinkRoomId = uri.pathSegments.first;
+            } else if (uri.pathSegments.isNotEmpty &&
+                uri.pathSegments.first == 'join' &&
+                uri.pathSegments.length > 1) {
+              deepLinkRoomId = uri.pathSegments[1];
+            }
+          }
+          if (deepLinkRoomId != null && deepLinkRoomId.isNotEmpty) {
+            return MaterialPageRoute(
+              builder: (_) => JoinRoomScreen(roomId: deepLinkRoomId),
+            );
+          }
         }
 
         if (settings.name == routeRoomExpenses) {

@@ -427,6 +427,7 @@ service cloud.firestore {
     //   - imageUrl: string (optional, <= 1000 chars) or null
     //   - city: string (1-100 chars, required)
     //   - isSold: bool (required)
+    //   - status: string (optional, 1-30 chars, e.g., 'Available', 'Reserved', 'Sold Out')
     //   - createdAt: timestamp (required, immutable)
     //
     // Collection: community_friend_requests/{requestId}
@@ -567,7 +568,7 @@ service cloud.firestore {
 
     // Community Flea Market Item validator
     function isValidMarketItem(data) {
-      return data.keys().hasOnly(['sellerUid', 'sellerName', 'sellerGender', 'sellerAvatar', 'title', 'description', 'price', 'category', 'condition', 'imageUrl', 'city', 'isSold', 'createdAt']) &&
+      return data.keys().hasOnly(['sellerUid', 'sellerName', 'sellerGender', 'sellerAvatar', 'title', 'description', 'price', 'category', 'condition', 'imageUrl', 'imageUrls', 'city', 'isSold', 'status', 'createdAt']) &&
              data.keys().hasAll(['sellerUid', 'sellerName', 'sellerGender', 'title', 'description', 'price', 'category', 'condition', 'city', 'isSold', 'createdAt']) &&
              data.sellerUid is string &&
              data.sellerName is string && data.sellerName.size() > 0 && data.sellerName.size() <= 60 &&
@@ -579,8 +580,10 @@ service cloud.firestore {
              data.category is string && data.category.size() > 0 && data.category.size() <= 50 &&
              data.condition is string && data.condition.size() > 0 && data.condition.size() <= 50 &&
              (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+             (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 6)) &&
              data.city is string && data.city.size() > 0 && data.city.size() <= 100 &&
              data.isSold is bool &&
+             (!('status' in data) || (data.status is string && data.status.size() > 0 && data.status.size() <= 30)) &&
              data.createdAt is timestamp;
     }
 

@@ -15,6 +15,7 @@ import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
 import '../../models/direct_message.dart';
 import '../../models/direct_chat_thread.dart';
+import '../../models/market_item.dart';
 import '../../services/community_service.dart';
 import '../../services/notification_service.dart';
 
@@ -29,6 +30,7 @@ class DirectChatScreen extends StatefulWidget {
   final String? currentUserGender;
   final String? currentUserAvatar;
   final bool? isDarkMode;
+  final MarketItem? marketItem;
 
   const DirectChatScreen({
     super.key,
@@ -42,6 +44,7 @@ class DirectChatScreen extends StatefulWidget {
     this.currentUserGender,
     this.currentUserAvatar,
     this.isDarkMode,
+    this.marketItem,
   });
 
   @override
@@ -72,6 +75,7 @@ class _DirectChatScreenState extends State<DirectChatScreen>
 
   static const _securityChannel =
       MethodChannel('com.oneroom.app/screen_security');
+  bool _showMarketSafetyNotice = true;
 
   @override
   void initState() {
@@ -896,6 +900,49 @@ class _DirectChatScreenState extends State<DirectChatScreen>
     }
   }
 
+  Widget _buildSafetyBullet(String label, String text) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 5),
+          child: Container(
+            width: 5,
+            height: 5,
+            decoration: BoxDecoration(
+              color: _accentColor,
+              shape: BoxShape.circle,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: RichText(
+            text: TextSpan(
+              style: TextStyle(
+                fontSize: 11.2,
+                height: 1.38,
+                color: _isDarkMode ? Colors.white70 : const Color(0xFF5E667A),
+              ),
+              children: [
+                TextSpan(
+                  text: '$label ',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: _isDarkMode
+                        ? Colors.white
+                        : const Color(0xFF1A1F36),
+                  ),
+                ),
+                TextSpan(text: text),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildAvatar({
     required String? avatarUrl,
     required String displayName,
@@ -1090,8 +1137,219 @@ class _DirectChatScreenState extends State<DirectChatScreen>
               ),
         body: Column(
           children: [
-            // Compact Security Disclaimer
-            Container(
+            if (widget.marketItem != null)
+              Container(
+                margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+                padding: const EdgeInsets.all(10),
+                decoration: BoxDecoration(
+                  color: _isDarkMode
+                      ? const Color(0xFF1A1D2B)
+                      : const Color(0xFFF3F5FD),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: _accentColor.withValues(alpha: 0.25),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(10),
+                      child: widget.marketItem!.imageUrl != null
+                          ? Image.network(
+                              widget.marketItem!.imageUrl!,
+                              width: 48,
+                              height: 48,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                width: 48,
+                                height: 48,
+                                color: _accentColor.withValues(alpha: 0.12),
+                                child: Icon(
+                                  Icons.shopping_bag_rounded,
+                                  color: _accentColor,
+                                ),
+                              ),
+                            )
+                          : Container(
+                              width: 48,
+                              height: 48,
+                              color: _accentColor.withValues(alpha: 0.12),
+                              child: Icon(
+                                Icons.shopping_bag_rounded,
+                                color: _accentColor,
+                              ),
+                            ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            widget.marketItem!.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontWeight: FontWeight.w700,
+                              fontSize: 13.5,
+                              color: _isDarkMode ? Colors.white : Colors.black87,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            '₹${widget.marketItem!.price.toStringAsFixed(0)} • ${widget.marketItem!.condition} • ${widget.marketItem!.city}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: _isDarkMode
+                                  ? Colors.white70
+                                  : Colors.black54,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: _accentColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        'Market',
+                        style: TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: _accentColor,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            if (_showMarketSafetyNotice &&
+                (widget.marketItem != null || widget.chatId.startsWith('mkt_')))
+              Container(
+                margin: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+                padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+                decoration: BoxDecoration(
+                  color: _isDarkMode
+                      ? const Color(0xFF1A1D2B)
+                      : const Color(0xFFF8FAFF),
+                  borderRadius: BorderRadius.circular(18),
+                  border: Border.all(
+                    color: _isDarkMode
+                        ? _borderColor
+                        : _accentColor.withValues(alpha: 0.22),
+                    width: 1.2,
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: _isDarkMode
+                          ? Colors.black.withValues(alpha: 0.25)
+                          : const Color(0xFFD0D8EC).withValues(alpha: 0.45),
+                      offset: const Offset(0, 4),
+                      blurRadius: 12,
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Container(
+                          padding: const EdgeInsets.all(6),
+                          decoration: BoxDecoration(
+                            color: _accentColor.withValues(alpha: 0.14),
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Icon(
+                            Icons.gpp_maybe_outlined,
+                            size: 16,
+                            color: _accentColor,
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Marketplace Safety Notice',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              color: _isDarkMode
+                                  ? Colors.white
+                                  : const Color(0xFF1A1F36),
+                            ),
+                          ),
+                        ),
+                        InkWell(
+                          onTap: () =>
+                              setState(() => _showMarketSafetyNotice = false),
+                          borderRadius: BorderRadius.circular(10),
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            decoration: BoxDecoration(
+                              color: _isDarkMode
+                                  ? Colors.white.withValues(alpha: 0.08)
+                                  : const Color(0xFFEEF2FA),
+                              borderRadius: BorderRadius.circular(10),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.close_rounded,
+                                  size: 14,
+                                  color: _isDarkMode
+                                      ? Colors.white70
+                                      : const Color(0xFF5E667A),
+                                ),
+                                const SizedBox(width: 3),
+                                Text(
+                                  'Dismiss',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                    color: _isDarkMode
+                                        ? Colors.white70
+                                        : const Color(0xFF5E667A),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _buildSafetyBullet(
+                      'No Liability:',
+                      'One Room (Urban Blend) does not take responsibility for transactions, item condition, or fraud.',
+                    ),
+                    const SizedBox(height: 4),
+                    _buildSafetyBullet(
+                      'Meet Safely:',
+                      'Always meet in a public place—never in private, at night, or where you feel uncomfortable.',
+                    ),
+                    const SizedBox(height: 4),
+                    _buildSafetyBullet(
+                      'Inspect First:',
+                      'Never send money in advance before checking item quality and quantity.',
+                    ),
+                  ],
+                ),
+              ),
+            // Compact Security Disclaimer (hidden on Marketplace product chat)
+            if (widget.marketItem == null && !widget.chatId.startsWith('mkt_'))
+              Container(
               padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
               decoration: BoxDecoration(
                 color: _isDarkMode

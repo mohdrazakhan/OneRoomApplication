@@ -25,26 +25,34 @@ class _AdBannerWidgetState extends State<AdBannerWidget> {
   }
 
   void _loadAd() {
-    _bannerAd = BannerAd(
+    final ad = BannerAd(
       adUnitId: _adUnitId,
       request: const AdRequest(),
       size: AdSize.banner,
       listener: BannerAdListener(
-        onAdLoaded: (ad) {
+        onAdLoaded: (loadedAd) {
           if (!mounted) {
-            ad.dispose();
+            loadedAd.dispose();
             return;
           }
           setState(() {
             _isLoaded = true;
           });
         },
-        onAdFailedToLoad: (ad, err) {
+        onAdFailedToLoad: (failedAd, err) {
           debugPrint('BannerAd failed to load: $err');
-          ad.dispose();
+          failedAd.dispose();
         },
       ),
-    )..load();
+    );
+    _bannerAd = ad;
+    ad.load().catchError((e) {
+      debugPrint('BannerAd load error: $e');
+      ad.dispose();
+      if (mounted && _bannerAd == ad) {
+        _bannerAd = null;
+      }
+    });
   }
 
   @override
@@ -95,27 +103,35 @@ class _AdCardWidgetState extends State<AdCardWidget>
   }
 
   void _loadAd() {
-    _cardAd = BannerAd(
+    final ad = BannerAd(
       adUnitId: _adUnitId,
       request: const AdRequest(),
       // Standard banner is the shortest and matches the sleek look requested
-      size: AdSize.banner,  
+      size: AdSize.banner,
       listener: BannerAdListener(
-        onAdLoaded: (ad) {
+        onAdLoaded: (loadedAd) {
           if (!mounted) {
-            ad.dispose();
+            loadedAd.dispose();
             return;
           }
           setState(() {
             _isLoaded = true;
           });
         },
-        onAdFailedToLoad: (ad, err) {
+        onAdFailedToLoad: (failedAd, err) {
           debugPrint('AdCardWidget failed to load: $err');
-          ad.dispose();
+          failedAd.dispose();
         },
       ),
-    )..load();
+    );
+    _cardAd = ad;
+    ad.load().catchError((e) {
+      debugPrint('AdCardWidget load error: $e');
+      ad.dispose();
+      if (mounted && _cardAd == ad) {
+        _cardAd = null;
+      }
+    });
   }
 
   @override

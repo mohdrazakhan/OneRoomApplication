@@ -24,8 +24,10 @@ Future<void> main() async {
     _initFirebase(),
     LocalCacheService().init(),
   ]);
-  _initializeBackgroundServices();
   runApp(const RootApp());
+  WidgetsBinding.instance.addPostFrameCallback((_) {
+    _initializeBackgroundServices();
+  });
 }
 
 Future<FirebaseApp> _initFirebase() async {
