@@ -20,10 +20,24 @@ class UserProfile {
   final bool communityNotificationsEnabled;
   final List<String> roomOrder; // Custom defined order of rooms
   final String subscriptionTier; // 'free', 'standard', 'plus'
+  final bool isDeleted;
+  final DateTime? deletedAt;
 
   // Backwards compatibility helpers
   bool get isPremium => true; // Premium features enabled for EVERYONE
   bool get isAdFree => subscriptionTier == 'plus';
+
+  bool get canReactivate {
+    if (!isDeleted) return false;
+    if (deletedAt == null) return true;
+    return DateTime.now().difference(deletedAt!).inDays < 7;
+  }
+
+  int get reactivationDaysLeft {
+    if (!isDeleted || deletedAt == null) return 7;
+    final elapsed = DateTime.now().difference(deletedAt!).inDays;
+    return (7 - elapsed).clamp(0, 7);
+  }
 
   UserProfile({
     required this.uid,
@@ -44,6 +58,8 @@ class UserProfile {
     this.communityNotificationsEnabled = true,
     List<String>? roomOrder,
     this.subscriptionTier = 'free',
+    this.isDeleted = false,
+    this.deletedAt,
   }) : joinedRooms = joinedRooms ?? [],
        roomOrder = roomOrder ?? [];
 
@@ -96,6 +112,12 @@ class UserProfile {
           map['communityNotificationsEnabled'] ?? true,
       roomOrder: List<String>.from(map['roomOrder'] ?? const []),
       subscriptionTier: tier,
+      isDeleted: map['isDeleted'] ?? false,
+      deletedAt: map['deletedAt'] is Timestamp
+          ? (map['deletedAt'] as Timestamp).toDate()
+          : map['deletedAt'] is int
+          ? DateTime.fromMillisecondsSinceEpoch(map['deletedAt'] as int)
+          : null,
     );
   }
 

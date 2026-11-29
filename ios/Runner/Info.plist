@@ -98,7 +98,7 @@
 	<key>NSMicrophoneUsageDescription</key>
 	<string>This app may need access to your microphone for future video chat features.</string>
 	<key>NSContactsUsageDescription</key>
-	<string>This app needs access to your contacts so you can quickly select a person for udhar records.</string>
+	<string>This app needs access to your contacts so you can quickly select a person for Udhaar records.</string>
 	<key>GADApplicationIdentifier</key>
 	<string>ca-app-pub-1174538697381859~7010297299</string>
 </dict>

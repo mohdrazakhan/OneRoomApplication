@@ -52,7 +52,12 @@ android {
     // -------------------------
     buildTypes {
         getByName("release") {
-            signingConfig = signingConfigs.getByName("release")
+            signingConfig = if (keystorePropertiesFile.exists()) {
+                signingConfigs.getByName("release")
+            } else {
+                println("WARNING: key.properties not found; using debug signing for local release build verification.")
+                signingConfigs.getByName("debug")
+            }
 
             // Recommended: enable shrinking and minification for production
             isMinifyEnabled = true

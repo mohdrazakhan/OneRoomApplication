@@ -158,7 +158,7 @@ class _UserGuideScreenState extends State<UserGuideScreen> {
       filterTag: 'Personal',
       icon: Icons.account_balance_wallet_rounded,
       color: Colors.purple,
-      title: '6. Personal Wallet (Expenses, Udhar & Bills)',
+      title: '6. Personal Wallet (Expenses, Udhaar & Bills)',
       subtitle: 'Your private finance hub, separate from shared room ledgers.',
       steps: [
         _GuideItem(
@@ -172,9 +172,9 @@ class _UserGuideScreenState extends State<UserGuideScreen> {
               'Enable Room Sync in Personal Expenses to automatically mirror your share of room expenses into your personal spending log.',
         ),
         _GuideItem(
-          title: 'Udhar (Lend & Borrow)',
+          title: 'Udhaar (Lend & Borrow)',
           description:
-              'Track money lent to or borrowed from friends in a dedicated Udhar tab and mark entries settled when repaid.',
+              'Track money lent to or borrowed from friends in a dedicated Udhaar tab and mark entries settled when repaid.',
         ),
         _GuideItem(
           title: 'Fixed Bills',
@@ -375,7 +375,7 @@ class _UserGuideScreenState extends State<UserGuideScreen> {
               _HeroPill(icon: Icons.autorenew_rounded, label: 'Task Rotation'),
               _HeroPill(
                 icon: Icons.account_balance_wallet_rounded,
-                label: 'Udhar & Bills',
+                label: 'Udhaar & Bills',
               ),
               _HeroPill(icon: Icons.storefront_rounded, label: 'Flea Market'),
             ],

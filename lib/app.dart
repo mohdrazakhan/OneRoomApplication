@@ -13,6 +13,7 @@ import 'services/deep_link_service.dart';
 // Screens (adjust imports if your paths differ)
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/signup_screen.dart';
+import 'screens/auth/account_recovery_screen.dart';
 import 'screens/home/dashboard_screen.dart';
 import 'screens/home/create_room_screen.dart';
 import 'screens/home/join_room_screen.dart';
@@ -292,6 +293,14 @@ class _AuthWrapperState extends State<AuthWrapper> {
 
     if (auth.firebaseUser == null) {
       return const LoginScreen();
+    }
+
+    final userProfile = auth.profile;
+    if (userProfile != null && userProfile.isDeleted) {
+      return AccountRecoveryScreen(
+        profile: userProfile,
+        authProvider: auth,
+      );
     }
 
     // User is signed in, show dashboard

@@ -144,8 +144,8 @@ service cloud.firestore {
         && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscriptionTier', 'isPremium', 'isAdmin'])
       );
       
-      // Only panel admins can delete user accounts directly via client
-      allow delete: if isPanelAdmin();
+      // Users can delete their own profile (for in-app account deletion); panel admins can also delete
+      allow delete: if isPanelAdmin() || (isSignedIn() && request.auth.uid == userId);
       
       // FCM tokens subcollection (for push notifications)
       match /tokens/{tokenId} {

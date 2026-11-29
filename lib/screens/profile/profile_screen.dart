@@ -7,7 +7,6 @@ import 'package:intl/intl.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/subscription_service.dart';
 import '../../models/user_profile.dart';
-import '../../constants.dart';
 import 'edit_profile_dialogs.dart';
 import 'change_password_dialog.dart';
 import 'about_screen.dart';
@@ -626,6 +625,13 @@ class _ProfileScreenState extends State<ProfileScreen> {
           value: 'Update your password',
           onTap: () => _showChangePasswordDialog(context),
         ),
+        Divider(height: 1, color: _shadowDark.withValues(alpha: 0.35)),
+        _buildProfileTile(
+          icon: Icons.delete_forever_outlined,
+          title: 'Delete Account',
+          value: 'Permanently delete your account & personal data',
+          onTap: () => _showDeleteAccountDialog(context),
+        ),
       ],
     );
   }
@@ -767,9 +773,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             try {
               await context.read<AuthProvider>().signOut();
               if (!context.mounted) return;
-              Navigator.of(
-                context,
-              ).pushNamedAndRemoveUntil(AppRoutes.login, (route) => false);
+              Navigator.of(context).popUntil((route) => route.isFirst);
             } catch (e) {
               if (!context.mounted) return;
               ScaffoldMessenger.of(
@@ -827,6 +831,29 @@ class _ProfileScreenState extends State<ProfileScreen> {
     showChangePasswordDialog(context);
   }
 
+  Future<void> _showDeleteAccountDialog(BuildContext context) async {
+    final authProvider = context.read<AuthProvider>();
+    final user = authProvider.firebaseUser;
+    if (user == null) return;
+
+    final usesPassword = user.providerData.any(
+      (p) => p.providerId == 'password',
+    );
+
+    final deleted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _DeleteAccountDialog(
+        usesPassword: usesPassword,
+        authProvider: authProvider,
+      ),
+    );
+
+    if (deleted == true && context.mounted) {
+      Navigator.of(context).popUntil((route) => route.isFirst);
+    }
+  }
+
   Future<void> _updateNotificationSetting(String type, bool value) async {
     try {
       final authProvider = context.read<AuthProvider>();
@@ -848,5 +875,173 @@ class _ProfileScreenState extends State<ProfileScreen> {
         );
       }
     }
+  }
+}
+
+class _DeleteAccountDialog extends StatefulWidget {
+  final bool usesPassword;
+  final AuthProvider authProvider;
+
+  const _DeleteAccountDialog({
+    required this.usesPassword,
+    required this.authProvider,
+  });
+
+  @override
+  State<_DeleteAccountDialog> createState() => _DeleteAccountDialogState();
+}
+
+class _DeleteAccountDialogState extends State<_DeleteAccountDialog> {
+  final _passwordController = TextEditingController();
+  final _confirmTextController = TextEditingController();
+  bool _agreedToDelete = false;
+  bool _isDeleting = false;
+  String? _errorMsg;
+
+  @override
+  void initState() {
+    super.initState();
+    _confirmTextController.addListener(() {
+      if (mounted) setState(() {});
+    });
+  }
+
+  @override
+  void dispose() {
+    _passwordController.dispose();
+    _confirmTextController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final typedDeleteForever =
+        _confirmTextController.text.trim().toLowerCase() == 'delete forever';
+    final canProceed = !_isDeleting && typedDeleteForever && _agreedToDelete;
+
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      title: const Row(
+        children: [
+          Icon(Icons.warning_amber_rounded, color: Colors.redAccent),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              'Delete Account?',
+              style: TextStyle(fontWeight: FontWeight.w800),
+            ),
+          ),
+        ],
+      ),
+      content: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text(
+              'Your account will be deactivated immediately and you will be signed out. You can reactivate your account within 7 days by logging back in. After 7 days, your account cannot be recovered.',
+              style: TextStyle(fontSize: 13),
+            ),
+            if (widget.usesPassword) ...[
+              const SizedBox(height: 12),
+              TextField(
+                controller: _passwordController,
+                obscureText: true,
+                decoration: const InputDecoration(
+                  labelText: 'Your Password',
+                  border: OutlineInputBorder(),
+                  isDense: true,
+                ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            TextField(
+              controller: _confirmTextController,
+              decoration: const InputDecoration(
+                labelText: 'Type "delete forever" to confirm',
+                hintText: 'delete forever',
+                border: OutlineInputBorder(),
+                isDense: true,
+              ),
+            ),
+            const SizedBox(height: 8),
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              value: _agreedToDelete,
+              onChanged: _isDeleting
+                  ? null
+                  : (val) => setState(() => _agreedToDelete = val ?? false),
+              title: const Text(
+                'I understand all my data will be deleted and cannot be recovered after 7 days.',
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+            if (_errorMsg != null) ...[
+              const SizedBox(height: 6),
+              Text(
+                _errorMsg!,
+                style: const TextStyle(
+                  color: Colors.redAccent,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _isDeleting ? null : () => Navigator.pop(context, false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          onPressed: !canProceed
+              ? null
+              : () async {
+                  if (widget.usesPassword &&
+                      _passwordController.text.trim().isEmpty) {
+                    setState(() => _errorMsg = 'Please enter your password.');
+                    return;
+                  }
+                  setState(() {
+                    _isDeleting = true;
+                    _errorMsg = null;
+                  });
+                  try {
+                    await widget.authProvider.deleteAccount(
+                      password: _passwordController.text.trim(),
+                    );
+                    if (context.mounted) {
+                      Navigator.pop(context, true);
+                    }
+                  } catch (e) {
+                    if (mounted) {
+                      setState(() {
+                        _isDeleting = false;
+                        _errorMsg = widget.authProvider.error ?? e.toString();
+                      });
+                    }
+                  }
+                },
+          style: ElevatedButton.styleFrom(
+            backgroundColor: Colors.redAccent,
+            foregroundColor: Colors.white,
+            disabledBackgroundColor: Colors.grey.shade300,
+          ),
+          child: _isDeleting
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: Colors.white,
+                  ),
+                )
+              : const Text('Delete Forever'),
+        ),
+      ],
+    );
   }
 }

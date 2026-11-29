@@ -22,7 +22,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
                 'We collect only the information reasonably necessary to operate, secure, and improve the Service:\n\n'
                 '• Account & Identity Data: Display name, email address, phone number, profile photograph, tagline, date of birth, authentication provider identifiers (Email/Password, Google Sign-In, Apple Sign-In, or Phone Authentication), and subscription tier status.\n'
                 '• Room & Collaboration Data: Room names, room photographs, 6-character join codes, member lists, guest participant entries, custom expense categories, and room audit logs.\n'
-                '• Financial, Expense & Personal Wallet Data: Shared room expenses, split calculations, payment and settlement records, receipt images, Personal Wallet expenses, fixed/recurring bills, and Udhar (lending/borrowing) records including optional counterparty names, photos, and receipts.\n'
+                '• Financial, Expense & Personal Wallet Data: Shared room expenses, split calculations, payment and settlement records, receipt images, Personal Wallet expenses, fixed/recurring bills, and Udhaar (lending/borrowing) records including optional counterparty names, photos, and receipts.\n'
                 '• Task & Scheduling Data: Task titles, categories, rotation schedules, assignments, completion status, and task swap requests.\n'
                 '• Communication & Media Data: Room chat messages, voice recordings, images, videos, polls, and read-receipt timestamps.\n'
                 '• One Community & Flea Market Data: Community display name, avatar, permanently selected gender (which cannot be changed once set), optional city and bio, Ghost Mode alias settings, public lounge messages, Flea Market item listings and photos, friend requests, private 1-on-1 direct messages, moderation block records, and appeal submissions. Your email address and phone number are never published in your public community profile.\n'
@@ -35,7 +35,7 @@ class PrivacyPolicyScreen extends StatelessWidget {
                 '• Camera: To scan room QR codes and capture profile, receipt, or Flea Market photos.\n'
                 '• Microphone: To record and send voice messages in chat.\n'
                 '• Photos, Media & Files: To upload profile images, expense receipts, chat attachments, and market item photos, and to export PDF or Excel reports.\n'
-                '• Contacts: To optionally select contacts when recording personal Udhar transactions.\n'
+                '• Contacts: To optionally select contacts when recording personal Udhaar transactions.\n'
                 '• Notifications: To deliver task reminders, expense updates, chat alerts, and community messages.',
           ),
           _buildSection(

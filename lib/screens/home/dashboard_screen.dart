@@ -1413,7 +1413,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
                   icon: Icons.account_balance_wallet_rounded,
                   title: 'Personal Wallet',
                   description:
-                      'Track your private daily expenses, Udhar (lend/borrow), Fixed Bills, and sync your room share automatically.',
+                      'Track your private daily expenses, Udhaar (lend/borrow), Fixed Bills, and sync your room share automatically.',
                   borderRadius: 32,
                 ),
                 DashboardTutorialStep(

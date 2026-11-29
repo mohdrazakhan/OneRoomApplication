@@ -63,7 +63,7 @@ class _LoginScreenState extends State<LoginScreen> {
         ),
         _SlideFeature(
           icon: Icons.account_balance_wallet_rounded,
-          title: 'Personal Wallet & Udhar',
+          title: 'Personal Wallet & Udhaar',
           description:
               'Track private expenses, fixed bills, udhar, and sync your room share automatically.',
         ),
@@ -181,6 +181,13 @@ class _LoginScreenState extends State<LoginScreen> {
         context,
         listen: false,
       ).signIn(email: _emailCtrl.text.trim(), password: _passCtrl.text.trim());
+      if (mounted &&
+          firebase_auth.FirebaseAuth.instance.currentUser != null) {
+        Navigator.of(context).pushAndRemoveUntil(
+          MaterialPageRoute(builder: (_) => const AuthWrapper()),
+          (route) => false,
+        );
+      }
     } on firebase_auth.FirebaseAuthException catch (e) {
       final msg = _firebaseAuthErrorMessage(e);
       if (mounted) setState(() => _loginError = msg);
@@ -211,7 +218,10 @@ class _LoginScreenState extends State<LoginScreen> {
         }
       } else {
         if (mounted) {
-          Navigator.of(context).pushReplacementNamed(MyApp.routeDashboard);
+          Navigator.of(context).pushAndRemoveUntil(
+            MaterialPageRoute(builder: (_) => const AuthWrapper()),
+            (route) => false,
+          );
         }
       }
     } on firebase_auth.FirebaseAuthException catch (e) {

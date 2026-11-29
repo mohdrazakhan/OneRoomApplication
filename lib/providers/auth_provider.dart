@@ -785,6 +785,114 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  /// Soft-delete the currently signed-in user's account.
+  /// Keeps all database records preserved (soft delete only), signs the user out,
+  /// and allows reactivation within 7 days upon logging back in.
+  Future<void> deleteAccount({String? password}) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw Exception('No signed-in user found.');
+    }
+
+    isLoading = true;
+    error = null;
+    notifyListeners();
+
+    try {
+      final hasPasswordProvider = user.providerData.any(
+        (p) => p.providerId == 'password',
+      );
+
+      if (hasPasswordProvider &&
+          password != null &&
+          password.isNotEmpty &&
+          user.email != null) {
+        final cred = EmailAuthProvider.credential(
+          email: user.email!,
+          password: password,
+        );
+        await user.reauthenticateWithCredential(cred);
+      }
+
+      final uid = user.uid;
+      final userRef = _db.collection('users').doc(uid);
+
+      // Soft-delete only: keep all user data & records intact in Firestore
+      await userRef.update({
+        'isDeleted': true,
+        'deletedAt': FieldValue.serverTimestamp(),
+        'scheduledPermanentDeleteAt': Timestamp.fromDate(
+          DateTime.now().add(const Duration(days: 7)),
+        ),
+      });
+
+      // Hide from Community UI without deleting community records
+      try {
+        final commProfileRef = _db.collection('community_profiles').doc(uid);
+        final commSnap = await commProfileRef.get();
+        if (commSnap.exists) {
+          await commProfileRef.update({'isOptedIn': false});
+        }
+      } catch (e) {
+        debugPrint('deleteAccount: community soft-hide warning -> $e');
+      }
+
+      // Sign out immediately after soft-deletion
+      await _auth.signOut();
+      try {
+        await _googleSignIn.signOut();
+      } catch (_) {}
+
+      profile = null;
+      firebaseUser = null;
+    } on FirebaseAuthException catch (e) {
+      error = e.message ?? e.code;
+      rethrow;
+    } catch (e) {
+      error = e.toString();
+      rethrow;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Reactivate a soft-deleted account within the 7-day recovery window.
+  Future<void> reactivateAccount() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw Exception('No signed-in user found.');
+    }
+
+    isLoading = true;
+    error = null;
+    notifyListeners();
+
+    try {
+      final uid = user.uid;
+      await _db.collection('users').doc(uid).update({
+        'isDeleted': false,
+        'deletedAt': FieldValue.delete(),
+        'scheduledPermanentDeleteAt': FieldValue.delete(),
+      });
+
+      final snap = await _db.collection('users').doc(uid).get();
+      if (snap.exists) {
+        final data = snap.data();
+        if (data != null) {
+          unawaited(LocalCacheService().saveUserProfile(uid, data));
+        }
+        profile = UserProfile.fromDoc(snap);
+      }
+    } catch (e) {
+      error = e.toString();
+      rethrow;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
   /// Generates a cryptographically secure random nonce, to be included in a
   /// credential request.
   String _generateNonce([int length = 32]) {
