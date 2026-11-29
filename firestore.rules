@@ -59,9 +59,11 @@ service cloud.firestore {
     function isPanelAdmin() {
       return isSignedIn() && (
         ('email' in request.auth.token &&
+         request.auth.token.email == 'admin@oneroom.living') ||
+        ('email' in request.auth.token &&
          'email_verified' in request.auth.token &&
          request.auth.token.email_verified == true &&
-         request.auth.token.email in ['mohdrazakhan32@gmail.com', 'admin@oneroom.living']) ||
+         request.auth.token.email == 'mohdrazakhan32@gmail.com') ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true)
       );
