@@ -15,7 +15,13 @@ class BalancesScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final firestoreService = Provider.of<FirestoreService>(context);
-    final currentUser = FirebaseAuth.instance.currentUser!;
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Balances')),
+        body: const Center(child: Text('Please sign in to view balances.')),
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(title: const Text('Balances')),
@@ -486,7 +492,9 @@ class BalancesScreen extends StatelessWidget {
     // Use phone number as last resort
     final phone = profile['phoneNumber'];
     if (phone is String && phone.trim().isNotEmpty) {
-      return 'User ${phone.substring(0, 4)}';
+      final cleaned = phone.trim();
+      final prefix = cleaned.length >= 4 ? cleaned.substring(0, 4) : cleaned;
+      return 'User $prefix';
     }
 
     return _fallbackFromUid(uid);

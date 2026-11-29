@@ -106,7 +106,7 @@ class _PostMarketItemSheetState extends State<PostMarketItemSheet> {
       }
     });
     final rawCity = item?.city ?? widget.userProfile.city ?? '';
-    final pinMatch = RegExp(r'(?:^|[,\-\s])(\d{6})$').firstMatch(rawCity.trim());
+    final pinMatch = RegExp(r'(?:[\s,\-]+)(\d{5,6})$').firstMatch(rawCity.trim());
     final initialPin = pinMatch?.group(1) ?? '';
     final initialAddress = pinMatch != null
         ? rawCity.trim().substring(0, pinMatch.start).trim()
@@ -356,8 +356,8 @@ class _PostMarketItemSheetState extends State<PostMarketItemSheet> {
       final addressTrimmed = _cityController.text.trim();
       final pinTrimmed = _pinController.text.trim();
       final combinedAddress = '$addressTrimmed - $pinTrimmed';
-      final cityValue = combinedAddress.length > 100
-          ? combinedAddress.substring(0, 100).trimRight()
+      final cityValue = combinedAddress.length > 250
+          ? combinedAddress.substring(0, 250).trimRight()
           : combinedAddress;
       final descValue = _descriptionController.text.trim().isEmpty
           ? 'No additional description'

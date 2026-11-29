@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 
@@ -9,6 +10,7 @@ class DeepLinkService {
 
   DeepLinkService._internal();
 
+  StreamSubscription<Uri>? _linkSub;
   String? _lastHandledRoomId;
   DateTime? _lastHandledAt;
 
@@ -22,8 +24,9 @@ class DeepLinkService {
         _handleDeepLink(navigator, initialUri);
       }
 
-      // Listen for links while app is running (warm start)
-      _appLinks.uriLinkStream.listen(
+      // Cancel any previous subscription (e.g. after sign-out/sign-in)
+      await _linkSub?.cancel();
+      _linkSub = _appLinks.uriLinkStream.listen(
         (Uri uri) {
           _handleDeepLink(navigator, uri);
         },
@@ -39,11 +42,6 @@ class DeepLinkService {
   /// Handle incoming deep link
   void _handleDeepLink(NavigatorState navigator, Uri uri) {
     debugPrint('Deep link received: $uri');
-
-    // Extract room ID from URL
-    // Example URLs:
-    // - https://oneroom.living/join/ABC123
-    // - oneroom://join/ABC123
 
     String? roomId;
     if (uri.scheme == 'oneroom' &&
@@ -67,8 +65,6 @@ class DeepLinkService {
       _lastHandledAt = now;
 
       debugPrint('Navigating to join room with ID: $roomId');
-
-      // Navigate to join room screen with room ID
       navigator.pushNamed('/join-room', arguments: {'roomId': roomId});
     }
   }

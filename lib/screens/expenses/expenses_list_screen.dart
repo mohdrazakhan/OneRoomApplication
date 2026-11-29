@@ -579,7 +579,20 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                               );
 
                               if (confirm == true) {
-                                await _fs.deleteExpense(widget.roomId, e.id);
+                                try {
+                                  await _fs.deleteExpense(widget.roomId, e.id);
+                                } catch (err) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(
+                                        content: Text(
+                                          'Could not delete expense: $err',
+                                        ),
+                                        backgroundColor: Colors.redAccent,
+                                      ),
+                                    );
+                                  }
+                                }
                               }
                             },
                           );
@@ -774,7 +787,8 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                 title: const Text('Export as PDF'),
                 onTap: () async {
                   Navigator.pop(ctx);
-                  await _performExport(ctx, isPdf: true);
+                  if (!mounted) return;
+                  await _performExport(context, isPdf: true);
                 },
               ),
               ListTile(
@@ -782,7 +796,8 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                 title: const Text('Export as Excel'),
                 onTap: () async {
                   Navigator.pop(ctx);
-                  await _performExport(ctx, isPdf: false);
+                  if (!mounted) return;
+                  await _performExport(context, isPdf: false);
                 },
               ),
               const SizedBox(height: 20),

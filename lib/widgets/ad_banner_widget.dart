@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -15,7 +16,9 @@ class _AdBannerWidgetState extends State<AdBannerWidget> {
   bool _isLoaded = false;
 
   final String _adUnitId = Platform.isAndroid
-      ? 'ca-app-pub-1174538697381859/5744335517' // Android real ad unit (bottom_ads)
+      ? (kDebugMode
+            ? 'ca-app-pub-3940256099942544/6300978111' // Android test ad unit in debug
+            : 'ca-app-pub-1174538697381859/5744335517') // Android real ad unit (bottom_ads)
       : 'ca-app-pub-3940256099942544/2934735716'; // iOS test ad unit
 
   @override
@@ -93,7 +96,9 @@ class _AdCardWidgetState extends State<AdCardWidget>
   bool get wantKeepAlive => true;
 
   final String _adUnitId = Platform.isAndroid
-      ? 'ca-app-pub-1174538697381859/5744335517' // Android real ad unit (bottom_ads)
+      ? (kDebugMode
+            ? 'ca-app-pub-3940256099942544/6300978111' // Android test ad unit in debug
+            : 'ca-app-pub-1174538697381859/5744335517') // Android real ad unit (bottom_ads)
       : 'ca-app-pub-3940256099942544/2934735716'; // iOS test ad unit
 
   @override

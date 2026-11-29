@@ -1,4 +1,5 @@
 // lib/main.dart
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:firebase_core/firebase_core.dart';
@@ -75,11 +76,15 @@ void _initializeBackgroundServices() {
 
   // Defer non-critical heavy SDKs so first frame & cached dashboard render first
   Future.delayed(const Duration(seconds: 2), () {
-    // Initialize Firebase App Check (non-critical, can fail silently)
+    // Initialize Firebase App Check (debug provider in debug builds, Play Integrity / App Attest in release)
     FirebaseAppCheck.instance
         .activate(
-          androidProvider: AndroidProvider.debug,
-          appleProvider: AppleProvider.debug,
+          androidProvider: kDebugMode
+              ? AndroidProvider.debug
+              : AndroidProvider.playIntegrity,
+          appleProvider: kDebugMode
+              ? AppleProvider.debug
+              : AppleProvider.appAttest,
         )
         .catchError((e) {
           debugPrint('⚠️ Firebase App Check initialization failed: $e');

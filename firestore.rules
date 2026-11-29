@@ -38,6 +38,8 @@ service cloud.firestore {
     function isCreator() {
       return isSignedIn() &&
              'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
              request.auth.token.email == 'mohdrazakhan32@gmail.com';
     }
 
@@ -57,6 +59,8 @@ service cloud.firestore {
     function isPanelAdmin() {
       return isSignedIn() && (
         ('email' in request.auth.token &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
          request.auth.token.email in ['mohdrazakhan32@gmail.com', 'admin@oneroom.living']) ||
         (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true)
@@ -123,8 +127,10 @@ service cloud.firestore {
     
     // Users collection
     match /users/{userId} {
-      // Authenticated users can read profiles (for displaying names/avatars)
-      allow read: if isSignedIn() || isPanelAdmin();
+      // Authenticated users can read individual profiles (for displaying names/avatars)
+      allow get: if isSignedIn() || isPanelAdmin();
+      // Prevent bulk scraping of all user profiles while keeping member email lookup limit(1) working
+      allow list: if isPanelAdmin() || (isSignedIn() && request.query.limit is int && request.query.limit <= 1);
       
       // Users can create their own profile, but cannot self-grant premium or admin privileges
       allow create: if isSignedIn() && request.auth.uid == userId
@@ -185,8 +191,16 @@ service cloud.firestore {
       allow update: if isSignedIn() && (
         (request.auth.uid in resource.data.members && request.resource.data.createdBy == resource.data.createdBy) ||
         (
+          !(request.auth.uid in resource.data.members) &&
           request.auth.uid in request.resource.data.members &&
+          request.resource.data.members is list &&
           request.resource.data.members.size() == resource.data.members.size() + 1 &&
+          request.resource.data.members.hasAll(resource.data.members) &&
+          'memberUids' in request.resource.data &&
+          request.resource.data.memberUids is list &&
+          request.auth.uid in request.resource.data.memberUids &&
+          request.resource.data.memberUids.hasAll(resource.data.get('memberUids', [])) &&
+          request.resource.data.memberUids.size() == resource.data.get('memberUids', []).size() + (request.auth.uid in resource.data.get('memberUids', []) ? 0 : 1) &&
           request.resource.data.createdBy == resource.data.createdBy &&
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberUids'])
         )
@@ -207,11 +221,18 @@ service cloud.firestore {
         allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
         allow create: if isMemberOfRoom(roomId);
         
-        // Only the payer, expense creator, or room creator can edit an expense
+        // Only the payer, expense creator, room creator, or a member updating only their own settledWith status can edit an expense
         allow update: if isMemberOfRoom(roomId) && (
           request.auth.uid == resource.data.paidBy ||
           request.auth.uid == resource.data.createdBy ||
-          isCreatorOfRoom(roomId)
+          isCreatorOfRoom(roomId) ||
+          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settledWith']) &&
+           request.resource.data.settledWith is map &&
+           request.resource.data.settledWith.diff(
+             resource.data.get('settledWith', {}) is map ? resource.data.get('settledWith', {}) : {}
+           ).affectedKeys().hasOnly([request.auth.uid]) &&
+           (!(request.auth.uid in request.resource.data.settledWith) ||
+            request.resource.data.settledWith[request.auth.uid] is bool))
         );
 
         // Panel admins, payer, expense creator, or room creator can delete an expense
@@ -324,7 +345,7 @@ service cloud.firestore {
     match /notifications/{notificationId} {
       allow read, delete, update: if isPanelAdmin() || (isSignedIn() && request.auth.uid == resource.data.userId);
       
-      // Notifications can be created by panel admins, or by room members targeting valid room activity, or for direct chat / friend request notifications
+      // Notifications can be created by panel admins, or by room members targeting valid room activity, or for verified direct chat / friend request notifications
       allow create: if isPanelAdmin() || (isSignedIn() &&
                        request.resource.data.userId is string &&
                        request.resource.data.roomId is string &&
@@ -333,7 +354,21 @@ service cloud.firestore {
                        request.resource.data.message is string &&
                        request.resource.data.isRead == false &&
                        request.resource.data.createdAt is timestamp &&
-                       (request.resource.data.type in ['direct_chat', 'friend_request'] || isMemberOfRoom(request.resource.data.roomId)));
+                       (
+                         (request.resource.data.type == 'friend_request' &&
+                          'senderUid' in request.resource.data &&
+                          request.resource.data.senderUid == request.auth.uid) ||
+                         (request.resource.data.type == 'direct_chat' &&
+                          'senderUid' in request.resource.data &&
+                          request.resource.data.senderUid == request.auth.uid &&
+                          'chatId' in request.resource.data &&
+                          request.resource.data.chatId is string &&
+                          request.resource.data.chatId.size() > 0 &&
+                          !request.resource.data.chatId.matches('.*/.*') &&
+                          isDirectChatMember(request.resource.data.chatId)) ||
+                         (!(request.resource.data.type in ['direct_chat', 'friend_request']) &&
+                          isMemberOfRoom(request.resource.data.roomId))
+                       ));
     }
 
     // Bug reports collection (top-level)
@@ -425,7 +460,7 @@ service cloud.firestore {
     //   - category: string (1-50 chars, required)
     //   - condition: string (1-50 chars, required)
     //   - imageUrl: string (optional, <= 1000 chars) or null
-    //   - city: string (1-100 chars, required)
+    //   - city: string (1-250 chars, required)
     //   - isSold: bool (required)
     //   - status: string (optional, 1-30 chars, e.g., 'Available', 'Reserved', 'Sold Out')
     //   - createdAt: timestamp (required, immutable)
@@ -481,7 +516,25 @@ service cloud.firestore {
     // Helper: check if caller is member of direct chat thread
     function isDirectChatMember(chatId) {
       return isSignedIn() &&
+             exists(/databases/$(database)/documents/community_direct_chats/$(chatId)) &&
              request.auth.uid in get(/databases/$(database)/documents/community_direct_chats/$(chatId)).data.memberUids;
+    }
+
+    // Helper: ensure a UID list only changes by adding or removing the caller's own UID
+    function isSelfListDelta(oldList, newList) {
+      return oldList is list &&
+             newList is list &&
+             (
+               newList == oldList ||
+               (newList.hasAll(oldList) &&
+                newList.size() == oldList.size() + 1 &&
+                request.auth.uid in newList &&
+                !(request.auth.uid in oldList)) ||
+               (oldList.hasAll(newList) &&
+                oldList.size() == newList.size() + 1 &&
+                request.auth.uid in oldList &&
+                !(request.auth.uid in newList))
+             );
     }
 
     // Community Profile validator
@@ -581,7 +634,7 @@ service cloud.firestore {
              data.condition is string && data.condition.size() > 0 && data.condition.size() <= 50 &&
              (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
              (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 6)) &&
-             data.city is string && data.city.size() > 0 && data.city.size() <= 100 &&
+             data.city is string && data.city.size() > 0 && data.city.size() <= 250 &&
              data.isSold is bool &&
              (!('status' in data) || (data.status is string && data.status.size() > 0 && data.status.size() <= 30)) &&
              data.createdAt is timestamp;
@@ -797,6 +850,14 @@ service cloud.firestore {
       allow update: if isSignedIn() &&
                        request.auth.uid in resource.data.memberUids &&
                        request.resource.data.memberUids == resource.data.memberUids &&
+                       isSelfListDelta(
+                         resource.data.get('blockedByUids', []),
+                         request.resource.data.get('blockedByUids', [])
+                       ) &&
+                       isSelfListDelta(
+                         resource.data.get('hiddenForUids', []),
+                         request.resource.data.get('hiddenForUids', [])
+                       ) &&
                        isValidDirectChat(request.resource.data);
 
       allow delete: if false;
@@ -821,8 +882,8 @@ service cloud.firestore {
 
     // 6. Community Chat Blocks & Appeals
     match /community_chat_blocks/{blockId} {
-      // Read: authenticated users can read blocks (to check block status or review appeals)
-      allow read: if isSignedIn();
+      // Read: only the blocked user or community staff (moderator/admin/creator) can read blocks
+      allow read: if isSignedIn() && (resource.data.blockedUid == request.auth.uid || isCommunityModerator());
 
       // Create: enforce strict staff role hierarchy
       allow create: if isSignedIn() &&
@@ -873,8 +934,8 @@ service cloud.firestore {
 
     // 7. Community Moderator Applications
     match /community_mod_applications/{appId} {
-      // Read: authenticated users can read applications
-      allow read: if isSignedIn();
+      // Read: only the applicant or community admins/creator can read applications
+      allow read: if isSignedIn() && (resource.data.applicantUid == request.auth.uid || isCommunityAdmin());
 
       // Create: authenticated users can submit an application for moderator role
       allow create: if isSignedIn() &&
@@ -882,8 +943,8 @@ service cloud.firestore {
                        request.resource.data.status == 'pending' &&
                        isValidModApplication(request.resource.data);
 
-      // Update: authenticated users (reviewers) can accept or reject applications
-      allow update: if isSignedIn() &&
+      // Update: only community admins/creator (excluding the applicant) can accept or reject applications
+      allow update: if isCommunityAdmin() &&
                        isValidModApplication(request.resource.data) &&
                        request.resource.data.applicantUid == resource.data.applicantUid &&
                        request.resource.data.reason == resource.data.reason &&

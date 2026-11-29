@@ -20,20 +20,33 @@ class ExpenseDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final firestoreService = Provider.of<FirestoreService>(context);
-    final currentUser = FirebaseAuth.instance.currentUser!;
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Expense Details')),
+        body: const Center(child: Text('Please sign in to view expense details.')),
+      );
+    }
 
     return StreamBuilder<Expense?>(
       stream: firestoreService.getExpenseStream(roomId, expense.id),
       initialData: expense,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
           return Scaffold(
             appBar: AppBar(title: const Text('Expense Details')),
             body: const Center(child: CircularProgressIndicator()),
           );
         }
 
-        final currentExpense = snapshot.data!;
+        final currentExpense = snapshot.data;
+        if (currentExpense == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Expense Details')),
+            body: const Center(child: Text('This expense is no longer available.')),
+          );
+        }
         final category = ExpenseCategory.getCategory(currentExpense.category);
 
         return _buildExpenseDetails(

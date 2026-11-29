@@ -517,6 +517,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
     final allCategories = [...ExpenseCategory.categories, ..._customCategories];
 
     return DropdownButtonFormField<String>(
+      key: ValueKey(_selectedCategory),
       initialValue: _selectedCategory,
       isExpanded: true,
       decoration: InputDecoration(
@@ -1192,7 +1193,9 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
               avatar: CircleAvatar(
                 backgroundColor: isSelected ? Colors.white : Colors.grey[300],
                 child: Text(
-                  (_memberNames[uid] ?? '?')[0].toUpperCase(),
+                  (_memberNames[uid]?.trim().isNotEmpty == true)
+                      ? _memberNames[uid]!.trim()[0].toUpperCase()
+                      : '?',
                   style: const TextStyle(fontSize: 10),
                 ),
               ),
@@ -1336,12 +1339,14 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                   await fs.addCategoryToRoom(widget.roomId, name, emoji);
 
                   // Update local state immediately for responsiveness
-                  setState(() {
-                    _customCategories.add(
-                      ExpenseCategory.createCustom(name, emoji),
-                    );
-                    _selectedCategory = name;
-                  });
+                  if (mounted) {
+                    setState(() {
+                      _customCategories.add(
+                        ExpenseCategory.createCustom(name, emoji),
+                      );
+                      _selectedCategory = name;
+                    });
+                  }
 
                   if (ctx.mounted) Navigator.pop(ctx);
                 } catch (e) {
@@ -1357,6 +1362,8 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
         ],
       ),
     );
+    nameController.dispose();
+    emojiController.dispose();
   }
 
   Future<void> _saveExpense() async {

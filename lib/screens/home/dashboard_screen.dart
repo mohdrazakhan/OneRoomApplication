@@ -910,15 +910,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
                                             'R',
                                       );
 
+                                      final avatarUrl =
+                                          (profile?.photoUrl?.isNotEmpty == true)
+                                              ? profile!.photoUrl!
+                                              : user?.photoURL;
+
                                       return CircleAvatar(
                                         radius: 28,
                                         backgroundColor: Theme.of(
                                           context,
                                         ).colorScheme.primary,
-                                        child: user?.photoURL != null
+                                        child: (avatarUrl != null &&
+                                                avatarUrl.isNotEmpty)
                                             ? ClipOval(
                                                 child: SafeWebImage(
-                                                  user!.photoURL!,
+                                                  avatarUrl,
                                                   fit: BoxFit.cover,
                                                   width: 56,
                                                   height: 56,

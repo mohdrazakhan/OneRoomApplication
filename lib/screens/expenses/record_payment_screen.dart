@@ -65,6 +65,8 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
             _isLoading = false;
           });
         }
+      } else if (mounted) {
+        setState(() => _isLoading = false);
       }
     } catch (e) {
       debugPrint('Error loading room data: $e');
@@ -95,7 +97,8 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
       return profile['email'].split('@')[0];
     }
 
-    return 'Member ${uid.substring(0, 4)}';
+    final shortUid = uid.length >= 4 ? uid.substring(0, 4) : uid;
+    return 'Member $shortUid';
   }
 
   Future<void> _submitPayment() async {
@@ -184,7 +187,7 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
     final guestIds = guestsMap.keys.toList();
     final allParticipants = [...members, ...guestIds];
 
-    if (members.length < 2) {
+    if (allParticipants.length < 2) {
       return Scaffold(
         appBar: AppBar(title: const Text('Record Payment')),
         body: const Center(

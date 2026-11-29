@@ -165,14 +165,14 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
     }
   }
 
-  void _openEditSheet() {
+  void _openEditSheet(MarketItem item) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       backgroundColor: Colors.transparent,
       builder: (_) => PostMarketItemSheet(
         userProfile: widget.currentProfile,
-        existingItem: widget.item,
+        existingItem: item,
       ),
     );
   }
@@ -361,7 +361,9 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
                                 );
                               }
                             } catch (e) {
-                              setSheetState(() => submitting = false);
+                              if (ctx.mounted) {
+                                setSheetState(() => submitting = false);
+                              }
                               if (mounted) {
                                 ScaffoldMessenger.of(context).showSnackBar(
                                   SnackBar(
@@ -400,10 +402,11 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
           ),
         ),
       ),
-    );
+    ).whenComplete(detailsController.dispose);
   }
 
   void _openFullScreenImage(List<String> images, int initialIndex) {
+    final fullScreenController = PageController(initialPage: initialIndex);
     showDialog(
       context: context,
       barrierColor: Colors.black87,
@@ -413,7 +416,7 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
           builder: (ctx, setDialogState) => Stack(
             children: [
               PageView.builder(
-                controller: PageController(initialPage: initialIndex),
+                controller: fullScreenController,
                 itemCount: images.length,
                 onPageChanged: (idx) => setDialogState(() => activeIndex = idx),
                 itemBuilder: (_, index) => InteractiveViewer(
@@ -472,7 +475,7 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
           ),
         );
       },
-    );
+    ).whenComplete(fullScreenController.dispose);
   }
 
   Widget _overlayIconButton({
@@ -513,11 +516,16 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final item = widget.item;
-    final images = item.allImages;
-    final isSoldOut = _currentStatus == 'Sold Out';
+    return StreamBuilder<MarketItem?>(
+      stream: _communityService.streamMarketItemById(widget.item.id),
+      initialData: widget.item,
+      builder: (context, snapshot) {
+        final item = snapshot.data ?? widget.item;
+        final liveStatus = _isUpdatingStatus ? _currentStatus : item.status;
+        final images = item.allImages;
+        final isSoldOut = liveStatus == 'Sold Out';
 
-    return Scaffold(
+        return Scaffold(
       backgroundColor: _bg,
       body: CustomScrollView(
         slivers: [
@@ -597,7 +605,7 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
                       const SizedBox(width: 8),
                       if (_isOwner) ...[
                         GestureDetector(
-                          onTap: _openEditSheet,
+                          onTap: () => _openEditSheet(item),
                           child: Container(
                             padding: const EdgeInsets.symmetric(
                               horizontal: 12,
@@ -733,9 +741,9 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
                             ),
                             const Spacer(),
                             _pillBadge(
-                              _currentStatus,
-                              bg: _statusBgColor(_currentStatus),
-                              fg: _statusFgColor(_currentStatus),
+                              liveStatus,
+                              bg: _statusBgColor(liveStatus),
+                              fg: _statusFgColor(liveStatus),
                             ),
                             const SizedBox(width: 6),
                             _pillBadge(
@@ -849,7 +857,7 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
                           const SizedBox(height: 12),
                           Row(
                             children: _listingStatuses.map((status) {
-                              final selected = _currentStatus == status;
+                              final selected = liveStatus == status;
                               final fg = _statusFgColor(status);
                               final bg = _statusBgColor(status);
                               return Expanded(
@@ -1048,7 +1056,7 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
                   children: [
                     Expanded(
                       child: OutlinedButton.icon(
-                        onPressed: _openEditSheet,
+                        onPressed: () => _openEditSheet(item),
                         icon: const Icon(Icons.edit_outlined, size: 18),
                         label: const Text('Edit Listing'),
                         style: OutlinedButton.styleFrom(
@@ -1082,17 +1090,14 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
               : SizedBox(
                   width: double.infinity,
                   child: ElevatedButton.icon(
-                    onPressed: _currentStatus == 'Sold Out'
-                        ? null
-                        : widget.onChatWithSeller,
+                    onPressed:
+                        liveStatus == 'Sold Out' ? null : widget.onChatWithSeller,
                     icon: const Icon(
                       Icons.chat_bubble_outline_rounded,
                       size: 18,
                     ),
                     label: Text(
-                      _currentStatus == 'Sold Out'
-                          ? 'Sold Out'
-                          : 'Chat with Seller',
+                      liveStatus == 'Sold Out' ? 'Sold Out' : 'Chat with Seller',
                       style: const TextStyle(
                         fontSize: 15,
                         fontWeight: FontWeight.w700,
@@ -1112,6 +1117,8 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
                 ),
         ),
       ),
+    );
+      },
     );
   }
 

@@ -243,6 +243,8 @@ class _AllMembersScreenState extends State<AllMembersScreen> {
               final memberId = memberIds[index];
               final profile = _memberProfiles[memberId];
 
+              final memberPhotoUrl =
+                  (profile?['photoUrl'] ?? profile?['photoURL'])?.toString();
               return ListTile(
                 contentPadding: const EdgeInsets.symmetric(
                   horizontal: 12,
@@ -251,16 +253,16 @@ class _AllMembersScreenState extends State<AllMembersScreen> {
                 leading: CircleAvatar(
                   radius: 24,
                   backgroundColor: Theme.of(context).colorScheme.primary,
-                  child: profile?['photoURL'] != null
+                  child: (memberPhotoUrl != null && memberPhotoUrl.isNotEmpty)
                       ? ClipOval(
                           child: SafeWebImage(
-                            profile!['photoURL'],
+                            memberPhotoUrl,
                             width: 48,
                             height: 48,
                             fit: BoxFit.cover,
                             errorBuilder: (context, error, stackTrace) {
                               return Text(
-                                _getInitials(profile['displayName'] ?? 'U'),
+                                _getInitials(profile?['displayName'] ?? 'U'),
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontWeight: FontWeight.w600,

@@ -93,6 +93,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
   bool _onlyAvailable = false;
   bool _onlyMyListings = false;
   bool _userHasPostedMarketItem = false;
+  final Set<String> _deliveredChatSignatures = {};
 
   // First-time Community coach-mark tutorial
   bool _showCommunityTutorial = false;
@@ -2132,15 +2133,19 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                           children: [
                             Row(
                               children: [
-                                Text(
-                                  b.blockedName,
-                                  style: TextStyle(
-                                    fontSize: 15,
-                                    fontWeight: FontWeight.bold,
-                                    color: _textPrimary,
+                                Expanded(
+                                  child: Text(
+                                    b.blockedName,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      fontWeight: FontWeight.bold,
+                                      color: _textPrimary,
+                                    ),
                                   ),
                                 ),
-                                const Spacer(),
+                                const SizedBox(width: 8),
                                 Container(
                                   padding: const EdgeInsets.symmetric(
                                       horizontal: 8, vertical: 3),
@@ -3846,12 +3851,15 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                 children: [
                                   Row(
                                     children: [
-                                      Text(
-                                        'Moderator Request Pending',
-                                        style: TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.bold,
-                                          color: _textPrimary,
+                                      Flexible(
+                                        child: Text(
+                                          'Moderator Request Pending',
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            fontSize: 15,
+                                            fontWeight: FontWeight.bold,
+                                            color: _textPrimary,
+                                          ),
                                         ),
                                       ),
                                       const SizedBox(width: 6),
@@ -3982,12 +3990,15 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                   children: [
                                     Row(
                                       children: [
-                                        Text(
-                                          'Gender Change Requests',
-                                          style: TextStyle(
-                                            fontSize: 15,
-                                            fontWeight: FontWeight.bold,
-                                            color: _textPrimary,
+                                        Flexible(
+                                          child: Text(
+                                            'Gender Change Requests',
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 15,
+                                              fontWeight: FontWeight.bold,
+                                              color: _textPrimary,
+                                            ),
                                           ),
                                         ),
                                         if (pendingCount > 0) ...[
@@ -7118,26 +7129,37 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(
-                      '₹${item.price.toStringAsFixed(0)}',
-                      style: const TextStyle(
-                        fontSize: 15,
-                        fontWeight: FontWeight.bold,
-                        color: Colors.green,
+                    Flexible(
+                      child: Text(
+                        '₹${item.price.toStringAsFixed(0)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                          fontSize: 15,
+                          fontWeight: FontWeight.bold,
+                          color: Colors.green,
+                        ),
                       ),
                     ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 6, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: _surfaceVariant,
-                        borderRadius: BorderRadius.circular(6),
-                      ),
-                      child: Text(
-                        item.condition,
-                        style: TextStyle(
-                          fontSize: 9.5,
-                          color: _textSecondary,
+                    const SizedBox(width: 4),
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 6,
+                          vertical: 2,
+                        ),
+                        decoration: BoxDecoration(
+                          color: _surfaceVariant,
+                          borderRadius: BorderRadius.circular(6),
+                        ),
+                        child: Text(
+                          item.condition,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 9.5,
+                            color: _textSecondary,
+                          ),
                         ),
                       ),
                     ),
@@ -7514,12 +7536,16 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
             for (final chat in chats) {
               if (chat.lastSenderUid.isNotEmpty &&
                   chat.lastSenderUid != _currentProfile.uid) {
-                Future.microtask(
-                  () => _communityService.markIncomingChatDelivered(
-                    chatId: chat.id,
-                    currentUid: _currentProfile.uid,
-                  ),
-                );
+                final sig =
+                    '${chat.id}:${chat.lastMessageTime.millisecondsSinceEpoch}';
+                if (_deliveredChatSignatures.add(sig)) {
+                  Future.microtask(
+                    () => _communityService.markIncomingChatDelivered(
+                      chatId: chat.id,
+                      currentUid: _currentProfile.uid,
+                    ),
+                  );
+                }
               }
             }
             if (chats.isEmpty) {

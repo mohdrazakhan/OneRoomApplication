@@ -694,6 +694,7 @@ class FirestoreService {
       'description': description,
       'amount': amount,
       'paidBy': paidBy,
+      if (currentUserId != null) 'createdBy': currentUserId,
       if (payers != null && payers.isNotEmpty) 'payers': payers,
       'category': category,
       'splitAmong': splitAmong,

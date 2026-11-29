@@ -2766,7 +2766,7 @@ class _WhatsAppVideoPlayerScreen extends StatefulWidget {
 
 class _WhatsAppVideoPlayerScreenState
     extends State<_WhatsAppVideoPlayerScreen> {
-  late VideoPlayerController _videoController;
+  VideoPlayerController? _videoController;
   ChewieController? _chewieController;
   bool _hasError = false;
 
@@ -2778,15 +2778,17 @@ class _WhatsAppVideoPlayerScreenState
 
   Future<void> _initPlayer() async {
     try {
-      _videoController = VideoPlayerController.networkUrl(
-          Uri.parse(widget.message.mediaUrl ?? ''));
-      await _videoController.initialize();
+      final controller = VideoPlayerController.networkUrl(
+        Uri.parse(widget.message.mediaUrl ?? ''),
+      );
+      _videoController = controller;
+      await controller.initialize();
       _chewieController = ChewieController(
-        videoPlayerController: _videoController,
+        videoPlayerController: controller,
         autoPlay: true,
         looping: false,
-        aspectRatio: _videoController.value.aspectRatio > 0
-            ? _videoController.value.aspectRatio
+        aspectRatio: controller.value.aspectRatio > 0
+            ? controller.value.aspectRatio
             : 16 / 9,
         allowFullScreen: true,
         allowMuting: true,
@@ -2802,7 +2804,7 @@ class _WhatsAppVideoPlayerScreenState
   @override
   void dispose() {
     _chewieController?.dispose();
-    _videoController.dispose();
+    _videoController?.dispose();
     super.dispose();
   }
 
@@ -2838,9 +2840,9 @@ class _WhatsAppVideoPlayerScreenState
               if (value == 'download') {
                 _downloadMediaToDevice(context, videoUrl, 'video');
               } else if (value == 'details') {
-                final size = _videoController.value.isInitialized
-                    ? _videoController.value.size
-                    : null;
+                final vc = _videoController;
+                final isInit = vc?.value.isInitialized == true;
+                final size = isInit ? vc!.value.size : null;
                 final dims = size != null && size.width > 0
                     ? '${size.width.toInt()} × ${size.height.toInt()} px'
                     : null;
@@ -2849,9 +2851,7 @@ class _WhatsAppVideoPlayerScreenState
                   message: widget.message,
                   senderName: widget.senderName,
                   resolution: dims,
-                  videoDuration: _videoController.value.isInitialized
-                      ? _videoController.value.duration
-                      : null,
+                  videoDuration: isInit ? vc!.value.duration : null,
                 );
               } else if (value == 'delete') {
                 _confirmMediaDelete(
@@ -2909,7 +2909,7 @@ class _WhatsAppVideoPlayerScreenState
                       style: TextStyle(color: Colors.white70),
                     )
                   : (_chewieController != null &&
-                          _videoController.value.isInitialized)
+                          _videoController?.value.isInitialized == true)
                       ? Chewie(controller: _chewieController!)
                       : const CircularProgressIndicator(color: Colors.white),
             ),

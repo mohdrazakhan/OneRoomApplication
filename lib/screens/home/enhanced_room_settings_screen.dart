@@ -122,11 +122,13 @@ class _EnhancedRoomSettingsScreenState
   }
 
   String _getMemberInitials(String uid) {
-    final name = _getMemberDisplayName(uid);
-    if (name.startsWith('Member')) {
+    final name = _getMemberDisplayName(uid).trim();
+    if (name.isEmpty) return 'M';
+    if (name.startsWith('Member ') && name.length > 7) {
       return name.substring(7, 8).toUpperCase();
     }
-    final parts = name.trim().split(' ');
+    final parts =
+        name.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
     if (parts.length >= 2) {
       return '${parts[0][0]}${parts[1][0]}'.toUpperCase();
     }

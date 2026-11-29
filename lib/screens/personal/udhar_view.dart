@@ -287,12 +287,11 @@ class _UdharViewState extends State<UdharView>
     }
 
     if (!mounted) return;
+    final smsHint = Theme.of(this.context).platform == TargetPlatform.iOS
+        ? 'Messages app opened. Tap Send in Messages to deliver.'
+        : 'Messages app opened.';
     ScaffoldMessenger.of(this.context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Messages app opened. iPhone requires you to tap Send there.',
-        ),
-      ),
+      SnackBar(content: Text(smsHint)),
     );
 
     final now = DateTime.now();

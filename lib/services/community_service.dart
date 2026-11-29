@@ -530,7 +530,8 @@ class CommunityService {
 
   /// Stream flea market items
   Stream<List<MarketItem>> streamMarketItems({String? category, String? city}) {
-    Query query = _marketItemsCol.orderBy('createdAt', descending: true);
+    Query query =
+        _marketItemsCol.orderBy('createdAt', descending: true).limit(100);
 
     if (category != null && category != 'All') {
       query = query.where('category', isEqualTo: category);
@@ -551,6 +552,13 @@ class CommunityService {
     });
   }
 
+  Stream<MarketItem?> streamMarketItemById(String itemId) {
+    return _marketItemsCol.doc(itemId).snapshots().map((doc) {
+      if (!doc.exists) return null;
+      return MarketItem.fromDoc(doc);
+    });
+  }
+
   Future<List<String>> _uploadMarketImages(
     List<File> files,
     String sellerUid,
@@ -561,7 +569,10 @@ class CommunityService {
       List.generate(files.length, (i) async {
         final filename = 'market_$baseTs${i}_$sellerUid.jpg';
         final ref = _storage.ref().child('community_market').child(filename);
-        final uploadTask = await ref.putFile(files[i]);
+        final uploadTask = await ref.putFile(
+          files[i],
+          SettableMetadata(contentType: 'image/jpeg'),
+        );
         return uploadTask.ref.getDownloadURL();
       }),
     );
@@ -1028,25 +1039,31 @@ class CommunityService {
           if (otherUid.isNotEmpty) {
             final memberUids = [otherUid, currentUser.uid]..sort();
             final chatId = '${memberUids[0]}_${memberUids[1]}';
-            await _directChatsCol.doc(chatId).set({
-              'memberUids': memberUids,
-              'memberNames': {
-                otherUid: (data['fromName'] ?? 'Roomie').toString(),
-                currentUser.uid: currentUser.displayName,
-              },
-              'memberGenders': {
-                otherUid: (data['fromGender'] ?? 'unspecified').toString(),
-                currentUser.uid: currentUser.gender,
-              },
-              'memberAvatars': {
-                otherUid: data['fromAvatar'],
-                currentUser.uid: currentUser.avatarUrl,
-              },
-              'lastMessage': 'Connected on OneRoom Community!',
-              'lastMessageTime': FieldValue.serverTimestamp(),
-              'lastSenderUid': currentUser.uid,
-            }, SetOptions(merge: true));
-            debugPrint('✅ Ensured direct chat for accepted incoming request: $chatId');
+            final chatRef = _directChatsCol.doc(chatId);
+            final chatSnap = await chatRef.get();
+            if (!chatSnap.exists) {
+              await chatRef.set({
+                'memberUids': memberUids,
+                'memberNames': {
+                  otherUid: (data['fromName'] ?? 'Roomie').toString(),
+                  currentUser.uid: currentUser.displayName,
+                },
+                'memberGenders': {
+                  otherUid: (data['fromGender'] ?? 'unspecified').toString(),
+                  currentUser.uid: currentUser.gender,
+                },
+                'memberAvatars': {
+                  otherUid: data['fromAvatar'],
+                  currentUser.uid: currentUser.avatarUrl,
+                },
+                'lastMessage': 'Connected on OneRoom Community!',
+                'lastMessageTime': FieldValue.serverTimestamp(),
+                'lastSenderUid': currentUser.uid,
+              });
+              debugPrint(
+                '✅ Created direct chat for accepted incoming request: $chatId',
+              );
+            }
           }
         }
       }
@@ -1063,25 +1080,31 @@ class CommunityService {
           if (otherUid.isNotEmpty) {
             final memberUids = [currentUser.uid, otherUid]..sort();
             final chatId = '${memberUids[0]}_${memberUids[1]}';
-            await _directChatsCol.doc(chatId).set({
-              'memberUids': memberUids,
-              'memberNames': {
-                currentUser.uid: currentUser.displayName,
-                otherUid: (data['toName'] ?? 'Roomie').toString(),
-              },
-              'memberGenders': {
-                currentUser.uid: currentUser.gender,
-                otherUid: 'unspecified',
-              },
-              'memberAvatars': {
-                currentUser.uid: currentUser.avatarUrl,
-                otherUid: null,
-              },
-              'lastMessage': 'Connected on OneRoom Community!',
-              'lastMessageTime': FieldValue.serverTimestamp(),
-              'lastSenderUid': currentUser.uid,
-            }, SetOptions(merge: true));
-            debugPrint('✅ Ensured direct chat for accepted outgoing request: $chatId');
+            final chatRef = _directChatsCol.doc(chatId);
+            final chatSnap = await chatRef.get();
+            if (!chatSnap.exists) {
+              await chatRef.set({
+                'memberUids': memberUids,
+                'memberNames': {
+                  currentUser.uid: currentUser.displayName,
+                  otherUid: (data['toName'] ?? 'Roomie').toString(),
+                },
+                'memberGenders': {
+                  currentUser.uid: currentUser.gender,
+                  otherUid: 'unspecified',
+                },
+                'memberAvatars': {
+                  currentUser.uid: currentUser.avatarUrl,
+                  otherUid: null,
+                },
+                'lastMessage': 'Connected on OneRoom Community!',
+                'lastMessageTime': FieldValue.serverTimestamp(),
+                'lastSenderUid': currentUser.uid,
+              });
+              debugPrint(
+                '✅ Created direct chat for accepted outgoing request: $chatId',
+              );
+            }
           }
         }
       }
