@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
+import 'package:shared_preferences/shared_preferences.dart';
 import '../../providers/auth_provider.dart';
 import '../../utils/validators.dart';
 import '../../constants.dart';
@@ -10,6 +11,17 @@ import 'forgot_password_screen.dart';
 import 'phone_signin_screen.dart';
 
 class LoginScreen extends StatefulWidget {
+  static const String onboardingSeenKey = 'login_onboarding_seen_v1';
+  static bool sessionOnboardingSeen = false;
+
+  static Future<void> markOnboardingSeen() async {
+    sessionOnboardingSeen = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setBool(onboardingSeenKey, true);
+    } catch (_) {}
+  }
+
   const LoginScreen({super.key});
 
   @override
@@ -31,8 +43,8 @@ class _LoginScreenState extends State<LoginScreen>
   static const Color _textSecondary = Color(0xFF5E667A);
   static const Color _shadowDark = Color(0xFFD0D8EC);
 
-  final PageController _pageController = PageController();
-  int _currentPage = 0;
+  late final PageController _pageController;
+  int _currentPage = LoginScreen.sessionOnboardingSeen ? 3 : 0;
   late final AnimationController _pulseController;
 
   final _formKey = GlobalKey<FormState>();
@@ -132,10 +144,27 @@ class _LoginScreenState extends State<LoginScreen>
   @override
   void initState() {
     super.initState();
+    _pageController = PageController(initialPage: _currentPage);
     _pulseController = AnimationController(
       vsync: this,
       duration: const Duration(milliseconds: 1200),
     )..repeat(reverse: true);
+    if (!LoginScreen.sessionOnboardingSeen) {
+      _restoreOnboardingState();
+    }
+  }
+
+  Future<void> _restoreOnboardingState() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (prefs.getBool(LoginScreen.onboardingSeenKey) == true && mounted) {
+        LoginScreen.sessionOnboardingSeen = true;
+        setState(() => _currentPage = 3);
+        if (_pageController.hasClients) {
+          _pageController.jumpToPage(3);
+        }
+      }
+    } catch (_) {}
   }
 
   @override
@@ -326,8 +355,12 @@ class _LoginScreenState extends State<LoginScreen>
                     child: PageView.builder(
                       controller: _pageController,
                       itemCount: 4,
-                      onPageChanged: (index) =>
-                          setState(() => _currentPage = index),
+                      onPageChanged: (index) {
+                        setState(() => _currentPage = index);
+                        if (index == 3) {
+                          LoginScreen.markOnboardingSeen();
+                        }
+                      },
                       itemBuilder: (context, index) {
                         return AnimatedBuilder(
                           animation: _pageController,

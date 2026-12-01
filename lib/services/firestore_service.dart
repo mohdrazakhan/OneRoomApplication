@@ -1301,6 +1301,7 @@ class FirestoreService {
     required String receiverId,
     required double amount,
     String? note,
+    String? proofUrl,
     required String createdBy,
   }) async {
     await _awaitOfflineFirst(
@@ -1310,6 +1311,7 @@ class FirestoreService {
         'receiverId': receiverId,
         'amount': amount,
         'note': note,
+        if (proofUrl != null && proofUrl.isNotEmpty) 'proofUrl': proofUrl,
         'createdAt': FieldValue.serverTimestamp(),
         'createdBy': createdBy,
       }),

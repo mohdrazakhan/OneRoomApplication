@@ -108,22 +108,12 @@ class ExpenseCard extends StatelessWidget {
                       width: 46,
                       height: 46,
                       decoration: BoxDecoration(
-                        gradient: LinearGradient(
-                          begin: Alignment.topLeft,
-                          end: Alignment.bottomRight,
-                          colors: [
-                            catColor,
-                            catColor.withValues(alpha: 0.72),
-                          ],
-                        ),
+                        color: catColor.withValues(alpha: 0.13),
                         borderRadius: BorderRadius.circular(13),
-                        boxShadow: [
-                          BoxShadow(
-                            color: catColor.withValues(alpha: 0.25),
-                            blurRadius: 8,
-                            offset: const Offset(0, 3),
-                          ),
-                        ],
+                        border: Border.all(
+                          color: catColor.withValues(alpha: 0.24),
+                          width: 1,
+                        ),
                       ),
                       child: Center(
                         child: Text(

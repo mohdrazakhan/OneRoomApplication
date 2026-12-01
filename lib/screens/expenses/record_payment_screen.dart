@@ -1,6 +1,9 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../services/firestore_service.dart';
+import '../../utils/image_compressor.dart';
 import '../../widgets/empty_state_illustration.dart';
 import '../../widgets/safe_web_image.dart';
 
@@ -34,6 +37,8 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
   Map<String, Map<String, dynamic>> _memberProfiles = {};
   bool _isLoading = true;
   bool _isSubmitting = false;
+  bool _isProcessingProof = false;
+  Uint8List? _proofBytes;
 
   @override
   void initState() {
@@ -106,6 +111,42 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
     return _memberProfiles[uid]?['photoUrl'] as String?;
   }
 
+  Future<void> _pickProofImage(ImageSource source) async {
+    try {
+      final picked = await ImagePicker().pickImage(source: source);
+      if (picked == null) return;
+
+      if (mounted) setState(() => _isProcessingProof = true);
+
+      // Automatically compress HD image until <= 2 MB using shared ImageCompressor
+      final compressed = await ImageCompressor.compressXFileToMax2Mb(picked);
+
+      if (mounted) {
+        setState(() {
+          _proofBytes = compressed;
+          _isProcessingProof = false;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _isProcessingProof = false);
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not attach image: $e'),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
+  }
+
+  String _formatBytesLabel(int bytes) {
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(2)} MB';
+    }
+    return '${(bytes / 1024).round()} KB';
+  }
+
   Future<void> _submitPayment() async {
     if (!_formKey.currentState!.validate()) return;
 
@@ -135,6 +176,14 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
       final currentUserId = FirebaseAuth.instance.currentUser?.uid;
       if (currentUserId == null) throw Exception('User not logged in');
 
+      String? proofUrl;
+      if (_proofBytes != null) {
+        proofUrl = await _firestoreService.uploadReceipt(
+          _proofBytes!,
+          widget.roomId,
+        );
+      }
+
       await _firestoreService.addPayment(
         roomId: widget.roomId,
         payerId: _payerId!,
@@ -143,6 +192,7 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
         note: _noteController.text.trim().isEmpty
             ? null
             : _noteController.text.trim(),
+        proofUrl: proofUrl,
         createdBy: currentUserId,
       );
 
@@ -473,6 +523,8 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
                         ),
                       ),
                     ),
+                    const SizedBox(height: 16),
+                    _buildPaymentProofSection(primaryColor),
                   ],
                 ),
               ),
@@ -614,6 +666,159 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildPaymentProofSection(Color primaryColor) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF8FAFF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.attach_file_rounded, size: 18, color: primaryColor),
+              const SizedBox(width: 6),
+              const Expanded(
+                child: Text(
+                  'Payment Proof (Optional)',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+              Text(
+                'Max 2 MB',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: Colors.grey[600],
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
+          if (_isProcessingProof)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 14),
+              child: Center(
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                    SizedBox(width: 10),
+                    Text(
+                      'Optimizing HD image...',
+                      style: TextStyle(fontSize: 13, color: Color(0xFF64748B)),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          else if (_proofBytes != null)
+            Stack(
+              children: [
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(12),
+                  child: Image.memory(
+                    _proofBytes!,
+                    width: double.infinity,
+                    height: 150,
+                    fit: BoxFit.cover,
+                  ),
+                ),
+                Positioned(
+                  left: 8,
+                  bottom: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.65),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      _formatBytesLabel(_proofBytes!.length),
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+                Positioned(
+                  right: 8,
+                  top: 8,
+                  child: InkWell(
+                    onTap: () => setState(() => _proofBytes = null),
+                    child: Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.65),
+                        shape: BoxShape.circle,
+                      ),
+                      child: const Icon(
+                        Icons.close_rounded,
+                        size: 16,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            )
+          else
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pickProofImage(ImageSource.gallery),
+                    icon: const Icon(Icons.photo_library_outlined, size: 18),
+                    label: const Text('Gallery'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: primaryColor,
+                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _pickProofImage(ImageSource.camera),
+                    icon: const Icon(Icons.camera_alt_outlined, size: 18),
+                    label: const Text('Camera'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: primaryColor,
+                      side: const BorderSide(color: Color(0xFFCBD5E1)),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(11),
+                      ),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+        ],
       ),
     );
   }

@@ -213,7 +213,7 @@ class ExpenseCategory {
     ExpenseCategory(name: 'Trips', icon: '✈️', colorValue: 0xFF0891B2),
     ExpenseCategory(name: 'Entertainment', icon: '🎮', colorValue: 0xFFD946EF),
     ExpenseCategory(name: 'Cleaning', icon: '🧽', colorValue: 0xFF14B8A6),
-    ExpenseCategory(name: 'Other', icon: '✨', colorValue: 0xFF64748B),
+    ExpenseCategory(name: 'Other', icon: '📦', colorValue: 0xFF64748B),
   ];
 
   static ExpenseCategory getCategory(String name) {

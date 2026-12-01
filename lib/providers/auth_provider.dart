@@ -11,6 +11,7 @@ import 'package:crypto/crypto.dart';
 import 'dart:convert';
 import 'package:image_picker/image_picker.dart'; // Provides XFile
 import '../models/user_profile.dart';
+import '../screens/auth/login_screen.dart';
 import '../services/local_cache_service.dart';
 import '../utils/image_compressor.dart';
 
@@ -287,6 +288,8 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> signOut() async {
+    LoginScreen.sessionOnboardingSeen = true;
+    await LoginScreen.markOnboardingSeen();
     await _auth.signOut();
     firebaseUser = null;
     profile = null;
