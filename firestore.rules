@@ -126,6 +126,16 @@ service cloud.firestore {
              request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.members &&
              get(/databases/$(database)/documents/rooms/$(roomId)).data.members.size() <= 1;
     }
+
+    // Room-level Product Category Override validator
+    function isValidRoomCategoryOverride(data) {
+      return data.keys().hasOnly(['name', 'category', 'updatedBy', 'updatedAt']) &&
+             data.keys().hasAll(['name', 'category', 'updatedBy', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             data.category is string && data.category in ['Food', 'Snacks', 'Groceries', 'Utilities', 'Rent', 'Transport', 'Health', 'Shopping', 'Electronics', 'Maintenance', 'Stationery', 'Fitness', 'Trips', 'Entertainment', 'Cleaning'] &&
+             data.updatedBy == request.auth.uid &&
+             data.updatedAt is timestamp;
+    }
     
     // Users collection
     match /users/{userId} {
@@ -341,6 +351,16 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isPanelAdmin() || isCreatorOfRoom(roomId) || isFinalMemberOfRoom(roomId);
       }
+
+      // Room-level Product Category Overrides subcollection
+      match /category_overrides/{productKey} {
+        allow read: if isMemberOfRoom(roomId);
+        allow create, update: if isMemberOfRoom(roomId) &&
+                                 productKey.size() >= 2 &&
+                                 productKey.size() <= 100 &&
+                                 isValidRoomCategoryOverride(request.resource.data);
+        allow delete: if false;
+      }
     }
     
     // Notifications collection (top-level)
@@ -537,6 +557,17 @@ service cloud.firestore {
                 request.auth.uid in oldList &&
                 !(request.auth.uid in newList))
              );
+    }
+
+    // Helper: ensure hiddenForUids only changes via self-delta (hide/unhide self)
+    // or by adding chat members (e.g., mutual unfriend hiding for both members)
+    function isValidHiddenForUidsDelta(oldList, newList, memberUids) {
+      return isSelfListDelta(oldList, newList) ||
+             (oldList is list &&
+              newList is list &&
+              memberUids is list &&
+              newList.hasAll(oldList) &&
+              memberUids.hasAll(newList));
     }
 
     // Community Profile validator
@@ -856,9 +887,10 @@ service cloud.firestore {
                          resource.data.get('blockedByUids', []),
                          request.resource.data.get('blockedByUids', [])
                        ) &&
-                       isSelfListDelta(
+                       isValidHiddenForUidsDelta(
                          resource.data.get('hiddenForUids', []),
-                         request.resource.data.get('hiddenForUids', [])
+                         request.resource.data.get('hiddenForUids', []),
+                         resource.data.memberUids
                        ) &&
                        isValidDirectChat(request.resource.data);
 
@@ -988,6 +1020,31 @@ service cloud.firestore {
 
       // Delete: only creator can delete gender change requests
       allow delete: if isCommunityCreator();
+    }
+
+    // Global Shared Product-to-Category Lookup validator
+    function isValidProductCategory(data) {
+      return data.keys().hasOnly(['name', 'category', 'source', 'updatedAt']) &&
+             data.keys().hasAll(['name', 'category', 'source', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             data.category is string && data.category in ['Food', 'Snacks', 'Groceries', 'Utilities', 'Rent', 'Transport', 'Health', 'Shopping', 'Electronics', 'Maintenance', 'Stationery', 'Fitness', 'Trips', 'Entertainment', 'Cleaning'] &&
+             data.source is string && data.source == 'ai' &&
+             data.updatedAt is timestamp;
+    }
+
+    // 9. Global Shared Product-to-Category Lookup
+    // Collection: product_categories/{productKey}
+    //   - name: string (2-60 chars, required)
+    //   - category: string (required, in ['Food', 'Snacks', 'Groceries', 'Utilities', 'Rent', 'Transport', 'Health', 'Shopping', 'Electronics', 'Maintenance', 'Stationery', 'Fitness', 'Trips', 'Entertainment', 'Cleaning'])
+    //   - source: string (required, 'ai')
+    //   - updatedAt: timestamp (required)
+    match /product_categories/{productKey} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       productKey.size() >= 2 &&
+                       productKey.size() <= 100 &&
+                       isValidProductCategory(request.resource.data);
+      allow update, delete: if false;
     }
   }
 }

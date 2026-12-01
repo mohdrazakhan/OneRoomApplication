@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../services/firestore_service.dart';
+import '../../widgets/empty_state_illustration.dart';
+import '../../widgets/safe_web_image.dart';
 
 class RecordPaymentScreen extends StatefulWidget {
   final String roomId;
@@ -77,7 +79,6 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
   }
 
   String _getMemberDisplayName(String uid) {
-    // Check if it's a guest from roomData
     if (_roomData != null && _roomData!['guests'] != null) {
       final guest = _roomData!['guests'][uid];
       if (guest != null && guest['name'] != null) {
@@ -99,6 +100,10 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
 
     final shortUid = uid.length >= 4 ? uid.substring(0, 4) : uid;
     return 'Member $shortUid';
+  }
+
+  String? _getMemberPhotoUrl(String uid) {
+    return _memberProfiles[uid]?['photoUrl'] as String?;
   }
 
   Future<void> _submitPayment() async {
@@ -166,19 +171,43 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
     }
   }
 
+  PreferredSizeWidget _buildAppBar() {
+    return AppBar(
+      title: const Text(
+        'Cash / UPI Payment',
+        style: TextStyle(
+          fontWeight: FontWeight.w700,
+          fontSize: 19,
+          color: Color(0xFF0F172A),
+        ),
+      ),
+      centerTitle: false,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      backgroundColor: const Color(0xFFF6F7FB),
+      foregroundColor: const Color(0xFF0F172A),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     if (_isLoading) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Record Payment')),
+        backgroundColor: const Color(0xFFF6F7FB),
+        appBar: _buildAppBar(),
         body: const Center(child: CircularProgressIndicator()),
       );
     }
 
     if (_roomData == null) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Record Payment')),
-        body: const Center(child: Text('Room not found')),
+        backgroundColor: const Color(0xFFF6F7FB),
+        appBar: _buildAppBar(),
+        body: _buildStatusCard(
+          kind: EmptyStateKind.general,
+          title: 'Room Not Found',
+          subtitle: 'This room could not be loaded. Please go back and retry.',
+        ),
       );
     }
 
@@ -189,38 +218,259 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
 
     if (allParticipants.length < 2) {
       return Scaffold(
-        appBar: AppBar(title: const Text('Record Payment')),
-        body: const Center(
-          child: Text('Need at least 2 members to record a payment'),
+        backgroundColor: const Color(0xFFF6F7FB),
+        appBar: _buildAppBar(),
+        body: _buildStatusCard(
+          kind: EmptyStateKind.expenses,
+          title: 'Add Roommates First',
+          subtitle:
+              'You need at least 2 members (or a guest) in this room to record a cash settlement.',
         ),
       );
     }
 
+    final currency = (_roomData!['currency'] as String?) ?? '₹';
+    final primaryColor = Theme.of(context).colorScheme.primary;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Record Payment'), elevation: 0),
+      backgroundColor: const Color(0xFFF6F7FB),
+      appBar: _buildAppBar(),
       body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 32),
         child: Form(
           key: _formKey,
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              // Info Card
+              // Subtle Settlement Banner
               Container(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 14,
+                  vertical: 12,
+                ),
                 decoration: BoxDecoration(
-                  color: Colors.blue[50],
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.blue[100]!),
+                  color: const Color(0xFFEEF2FF),
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(color: const Color(0xFFC7D2FE)),
                 ),
                 child: Row(
                   children: [
-                    Icon(Icons.info_outline, color: Colors.blue[700]),
+                    Container(
+                      width: 34,
+                      height: 34,
+                      decoration: BoxDecoration(
+                        color: primaryColor.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Icon(
+                        Icons.handshake_rounded,
+                        color: primaryColor,
+                        size: 19,
+                      ),
+                    ),
                     const SizedBox(width: 12),
-                    Expanded(
+                    const Expanded(
                       child: Text(
-                        'Record cash payments between members to settle balances',
-                        style: TextStyle(color: Colors.blue[900], fontSize: 14),
+                        'Record cash or UPI payments to settle balances between roommates.',
+                        style: TextStyle(
+                          color: Color(0xFF312E81),
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Transfer Card (Who Paid -> Who Received)
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.03),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _buildMemberDropdown(
+                      label: 'Who Paid?',
+                      hint: 'Select payer',
+                      value: _payerId,
+                      participants: allParticipants,
+                      accentColor: const Color(0xFFEF4444),
+                      onChanged: (val) => setState(() => _payerId = val),
+                      validator: (val) =>
+                          val == null ? 'Please select who paid' : null,
+                    ),
+                    const SizedBox(height: 10),
+                    Row(
+                      children: [
+                        const Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 10),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(20),
+                            onTap: () {
+                              setState(() {
+                                final temp = _payerId;
+                                _payerId = _receiverId;
+                                _receiverId = temp;
+                              });
+                            },
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(20),
+                                border: Border.all(
+                                  color: const Color(0xFFE2E8F0),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.swap_vert_rounded,
+                                    size: 16,
+                                    color: primaryColor,
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    'Swap',
+                                    style: TextStyle(
+                                      fontSize: 12,
+                                      fontWeight: FontWeight.w600,
+                                      color: primaryColor,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                        const Expanded(child: Divider(color: Color(0xFFE2E8F0))),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    _buildMemberDropdown(
+                      label: 'Who Received?',
+                      hint: 'Select receiver',
+                      value: _receiverId,
+                      participants: allParticipants,
+                      accentColor: const Color(0xFF10B981),
+                      onChanged: (val) => setState(() => _receiverId = val),
+                      validator: (val) =>
+                          val == null ? 'Please select who received' : null,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 16),
+
+              // Amount & Note Card
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(20),
+                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.03),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    TextFormField(
+                      controller: _amountController,
+                      keyboardType: const TextInputType.numberWithOptions(
+                        decimal: true,
+                      ),
+                      style: const TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFF0F172A),
+                      ),
+                      decoration: InputDecoration(
+                        labelText: 'Amount',
+                        hintText: '0.00',
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFF),
+                        prefixIcon: Container(
+                          width: 44,
+                          alignment: Alignment.center,
+                          child: Text(
+                            currency,
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.w700,
+                              color: primaryColor,
+                            ),
+                          ),
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFE2E8F0),
+                          ),
+                        ),
+                      ),
+                      validator: (value) {
+                        if (value == null || value.isEmpty) {
+                          return 'Please enter amount';
+                        }
+                        final amount = double.tryParse(value);
+                        if (amount == null || amount <= 0) {
+                          return 'Please enter a valid amount';
+                        }
+                        return null;
+                      },
+                    ),
+                    const SizedBox(height: 14),
+                    TextFormField(
+                      controller: _noteController,
+                      maxLines: 2,
+                      decoration: InputDecoration(
+                        labelText: 'Note (Optional)',
+                        hintText: 'e.g., Cash settlement for groceries',
+                        filled: true,
+                        fillColor: const Color(0xFFF8FAFF),
+                        prefixIcon: const Icon(Icons.notes_rounded, size: 20),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFE2E8F0),
+                          ),
+                        ),
+                        enabledBorder: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(14),
+                          borderSide: const BorderSide(
+                            color: Color(0xFFE2E8F0),
+                          ),
+                        ),
                       ),
                     ),
                   ],
@@ -228,208 +478,231 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
               ),
               const SizedBox(height: 24),
 
-              // Payer Section
-              Text(
-                'Who Paid?',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.grey[800],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey[300]!),
-                ),
-                child: DropdownButtonFormField<String>(
-                  initialValue: _payerId,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.person_outline),
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 16,
-                    ),
-                  ),
-                  hint: const Text('Select payer'),
-                  isExpanded: true,
-                  items: allParticipants.map((uid) {
-                    return DropdownMenuItem(
-                      value: uid,
-                      child: Text(_getMemberDisplayName(uid)),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    setState(() => _payerId = value);
-                  },
-                  validator: (value) {
-                    if (value == null) return 'Please select who paid';
-                    return null;
-                  },
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Arrow Indicator
-              Center(
-                child: Icon(
-                  Icons.arrow_downward_rounded,
-                  size: 32,
-                  color: Theme.of(context).colorScheme.primary,
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Receiver Section
-              Text(
-                'Who Received?',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.grey[800],
-                ),
-              ),
-              const SizedBox(height: 12),
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(12),
-                  border: Border.all(color: Colors.grey[300]!),
-                ),
-                child: DropdownButtonFormField<String>(
-                  initialValue: _receiverId,
-                  decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.person),
-                    border: InputBorder.none,
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 16,
-                    ),
-                  ),
-                  hint: const Text('Select receiver'),
-                  isExpanded: true,
-                  items: allParticipants.map((uid) {
-                    return DropdownMenuItem(
-                      value: uid,
-                      child: Text(_getMemberDisplayName(uid)),
-                    );
-                  }).toList(),
-                  onChanged: (value) {
-                    setState(() => _receiverId = value);
-                  },
-                  validator: (value) {
-                    if (value == null) return 'Please select who received';
-                    return null;
-                  },
-                ),
-              ),
-              const SizedBox(height: 24),
-
-              // Amount Section
-              Text(
-                'Amount',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.grey[800],
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _amountController,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.currency_rupee),
-                  hintText: 'Enter amount',
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: Colors.grey[300]!),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: Colors.grey[300]!),
-                  ),
-                ),
-                validator: (value) {
-                  if (value == null || value.isEmpty) {
-                    return 'Please enter amount';
-                  }
-                  final amount = double.tryParse(value);
-                  if (amount == null || amount <= 0) {
-                    return 'Please enter a valid amount';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 24),
-
-              // Note Section (Optional)
-              Text(
-                'Note (Optional)',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                  color: Colors.grey[800],
-                ),
-              ),
-              const SizedBox(height: 12),
-              TextFormField(
-                controller: _noteController,
-                maxLines: 3,
-                decoration: InputDecoration(
-                  prefixIcon: const Icon(Icons.note_outlined),
-                  hintText: 'Add a note (e.g., "Cash settlement for October")',
-                  filled: true,
-                  fillColor: Colors.white,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: Colors.grey[300]!),
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(12),
-                    borderSide: BorderSide(color: Colors.grey[300]!),
-                  ),
-                ),
-              ),
-              const SizedBox(height: 32),
-
-              // Submit Button
+              // Submit CTA
               SizedBox(
                 width: double.infinity,
-                child: ElevatedButton(
-                  onPressed: _isSubmitting ? null : _submitPayment,
-                  style: ElevatedButton.styleFrom(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(12),
+                height: 54,
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: const LinearGradient(
+                      colors: [Color(0xFF5B5FE8), Color(0xFF7C3AED)],
                     ),
+                    borderRadius: BorderRadius.circular(16),
+                    boxShadow: [
+                      BoxShadow(
+                        color: const Color(0xFF5B5FE8).withValues(alpha: 0.28),
+                        blurRadius: 14,
+                        offset: const Offset(0, 6),
+                      ),
+                    ],
                   ),
-                  child: _isSubmitting
-                      ? const SizedBox(
-                          height: 20,
-                          width: 20,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Text(
-                          'Record Payment',
-                          style: TextStyle(
-                            fontSize: 16,
-                            fontWeight: FontWeight.bold,
+                  child: ElevatedButton(
+                    onPressed: _isSubmitting ? null : _submitPayment,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.transparent,
+                      shadowColor: Colors.transparent,
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                    ),
+                    child: _isSubmitting
+                        ? const SizedBox(
+                            height: 22,
+                            width: 22,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Colors.white,
+                            ),
+                          )
+                        : const Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            children: [
+                              Icon(
+                                Icons.check_circle_rounded,
+                                color: Colors.white,
+                                size: 20,
+                              ),
+                              SizedBox(width: 8),
+                              Text(
+                                'Save Cash / UPI Payment',
+                                style: TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w700,
+                                  color: Colors.white,
+                                ),
+                              ),
+                            ],
                           ),
-                        ),
+                  ),
                 ),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+
+  Widget _buildStatusCard({
+    required EmptyStateKind kind,
+    required String title,
+    required String subtitle,
+  }) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Container(
+          width: double.infinity,
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(24),
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            boxShadow: [
+              BoxShadow(
+                color: Colors.black.withValues(alpha: 0.04),
+                blurRadius: 16,
+                offset: const Offset(0, 6),
+              ),
+            ],
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              EmptyStateIllustration(kind: kind, size: 136),
+              const SizedBox(height: 18),
+              Text(
+                title,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                subtitle,
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                  fontSize: 14,
+                  height: 1.4,
+                  color: Color(0xFF64748B),
+                ),
+              ),
+              const SizedBox(height: 24),
+              SizedBox(
+                width: double.infinity,
+                height: 48,
+                child: ElevatedButton.icon(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.arrow_back_rounded, size: 18),
+                  label: const Text(
+                    'Go Back',
+                    style: TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
+                  ),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: const Color(0xFF5B5FE8),
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildMemberDropdown({
+    required String label,
+    required String hint,
+    required String? value,
+    required List<String> participants,
+    required Color accentColor,
+    required ValueChanged<String?> onChanged,
+    required String? Function(String?) validator,
+  }) {
+    return DropdownButtonFormField<String>(
+      key: ValueKey('$label::$value'),
+      initialValue: value,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: label,
+        filled: true,
+        fillColor: const Color(0xFFF8FAFF),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: 12,
+          vertical: 12,
+        ),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+      ),
+      hint: Text(hint),
+      items: participants.map((uid) {
+        final name = _getMemberDisplayName(uid);
+        final photoUrl = _getMemberPhotoUrl(uid);
+        return DropdownMenuItem(
+          value: uid,
+          child: Row(
+            children: [
+              CircleAvatar(
+                radius: 14,
+                backgroundColor: accentColor.withValues(alpha: 0.14),
+                child: photoUrl != null
+                    ? ClipOval(
+                        child: SafeWebImage(
+                          photoUrl,
+                          width: 28,
+                          height: 28,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Text(
+                            name.isNotEmpty ? name[0].toUpperCase() : '?',
+                            style: TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: accentColor,
+                            ),
+                          ),
+                        ),
+                      )
+                    : Text(
+                        name.isNotEmpty ? name[0].toUpperCase() : '?',
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                          color: accentColor,
+                        ),
+                      ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  name,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      }).toList(),
+      onChanged: onChanged,
+      validator: validator,
     );
   }
 }

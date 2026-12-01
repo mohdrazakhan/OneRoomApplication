@@ -13,6 +13,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
 import '../../models/community_profile.dart';
+import '../../widgets/empty_state_illustration.dart';
 import '../../models/community_message.dart';
 import '../../models/market_item.dart';
 import '../../models/friend_request.dart';
@@ -6459,11 +6460,10 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          _buildClayContainer(
-                            padding: const EdgeInsets.all(20),
-                            borderRadius: 32,
-                            child: Icon(Icons.inventory_2_outlined,
-                                size: 48, color: _textSecondary),
+                          EmptyStateIllustration(
+                            kind: EmptyStateKind.market,
+                            size: 136,
+                            accentColor: _accentColor,
                           ),
                           const SizedBox(height: 16),
                           Text(
@@ -6476,7 +6476,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                           ),
                           const SizedBox(height: 6),
                           Text(
-                            'Moving flats or shifting rooms? Tap "+ Sell Item" to list used items.',
+                            'Moving flats or shifting rooms? Tap "Sell Item" to list used items.',
                             textAlign: TextAlign.center,
                             style: TextStyle(
                               fontSize: 13,
@@ -6754,12 +6754,18 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                               const Spacer(),
                               TextButton(
                                 onPressed: () {
-                                  setSheetState(() {
-                                    tempCategory = 'All';
-                                    tempCondition = 'All';
-                                    tempSort = 'Newest';
-                                    tempOnlyAvailable = false;
-                                    tempOnlyMyListings = false;
+                                  tempCategory = 'All';
+                                  tempCondition = 'All';
+                                  tempSort = 'Newest';
+                                  tempOnlyAvailable = false;
+                                  tempOnlyMyListings = false;
+                                  setSheetState(() {});
+                                  setState(() {
+                                    _selectedCategory = tempCategory;
+                                    _selectedCondition = tempCondition;
+                                    _selectedSort = tempSort;
+                                    _onlyAvailable = tempOnlyAvailable;
+                                    _onlyMyListings = tempOnlyMyListings;
                                   });
                                 },
                                 child: const Text('Reset'),
@@ -6793,6 +6799,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                   selected: tempSort == opt,
                                   onTap: () {
                                     setSheetState(() => tempSort = opt);
+                                    setState(() => _selectedSort = opt);
                                     if (opt == 'Nearest to Me') {
                                       _detectUserLocationForSort();
                                     }
@@ -6814,8 +6821,10 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                       ? Colors.redAccent
                                       : null,
                                   selected: tempCategory == cat,
-                                  onTap: () =>
-                                      setSheetState(() => tempCategory = cat),
+                                  onTap: () {
+                                    setSheetState(() => tempCategory = cat);
+                                    setState(() => _selectedCategory = cat);
+                                  },
                                 ),
                               ),
                               Divider(
@@ -6827,8 +6836,10 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                 (cond) => buildOptionTile(
                                   label: cond,
                                   selected: tempCondition == cond,
-                                  onTap: () =>
-                                      setSheetState(() => tempCondition = cond),
+                                  onTap: () {
+                                    setSheetState(() => tempCondition = cond);
+                                    setState(() => _selectedCondition = cond);
+                                  },
                                 ),
                               ),
                               Divider(
@@ -6850,9 +6861,10 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                 ),
                                 value: tempOnlyAvailable,
                                 activeThumbColor: _accentColor,
-                                onChanged: (val) => setSheetState(
-                                  () => tempOnlyAvailable = val,
-                                ),
+                                onChanged: (val) {
+                                  setSheetState(() => tempOnlyAvailable = val);
+                                  setState(() => _onlyAvailable = val);
+                                },
                               ),
                               if (_userHasPostedMarketItem)
                                 SwitchListTile(
@@ -6877,53 +6889,14 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                   ),
                                   value: tempOnlyMyListings,
                                   activeThumbColor: _accentColor,
-                                  onChanged: (val) => setSheetState(
-                                    () => tempOnlyMyListings = val,
-                                  ),
+                                  onChanged: (val) {
+                                    setSheetState(
+                                      () => tempOnlyMyListings = val,
+                                    );
+                                    setState(() => _onlyMyListings = val);
+                                  },
                                 ),
                             ],
-                          ),
-                        ),
-
-                        // Sticky Apply Footer
-                        Container(
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 14),
-                          decoration: BoxDecoration(
-                            color: _surfaceColor,
-                            border: Border(
-                              top: BorderSide(
-                                color: _textSecondary.withValues(alpha: 0.15),
-                              ),
-                            ),
-                          ),
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: ElevatedButton(
-                              onPressed: () {
-                                setState(() {
-                                  _selectedCategory = tempCategory;
-                                  _selectedCondition = tempCondition;
-                                  _selectedSort = tempSort;
-                                  _onlyAvailable = tempOnlyAvailable;
-                                  _onlyMyListings = tempOnlyMyListings;
-                                });
-                                Navigator.pop(ctx);
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: _accentColor,
-                                foregroundColor: Colors.white,
-                                padding: const EdgeInsets.symmetric(
-                                  vertical: 14,
-                                ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(14),
-                                ),
-                              ),
-                              child: const Text(
-                                'Apply Filters',
-                                style: TextStyle(fontWeight: FontWeight.w700),
-                              ),
-                            ),
                           ),
                         ),
                       ],
@@ -7554,11 +7527,10 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                   padding: const EdgeInsets.symmetric(vertical: 36.0),
                   child: Column(
                     children: [
-                      _buildClayContainer(
-                        padding: const EdgeInsets.all(20),
-                        borderRadius: 32,
-                        child: Icon(Icons.mark_chat_unread_outlined,
-                            size: 44, color: _textSecondary),
+                      EmptyStateIllustration(
+                        kind: EmptyStateKind.chat,
+                        size: 130,
+                        accentColor: _accentColor,
                       ),
                       const SizedBox(height: 16),
                       Text(

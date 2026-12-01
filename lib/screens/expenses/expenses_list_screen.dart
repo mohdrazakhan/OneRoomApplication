@@ -6,7 +6,9 @@ import 'package:provider/provider.dart';
 
 import '../../services/firestore_service.dart';
 import '../../models/expense.dart';
+import '../../models/room.dart';
 import '../../widgets/expense_card.dart';
+import '../../widgets/empty_state_illustration.dart';
 import '../../constants.dart';
 import 'add_expense_sheet.dart';
 import 'expense_audit_log_screen.dart';
@@ -14,6 +16,7 @@ import 'expense_detail_popup.dart';
 import 'balances_screen.dart';
 import 'record_payment_screen.dart';
 import 'payment_history_screen.dart';
+import '../home/expense_analytics_screen.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/subscription_service.dart';
 import '../../services/expense_export_service.dart';
@@ -37,6 +40,7 @@ class ExpensesListScreen extends StatefulWidget {
 class _ExpensesListScreenState extends State<ExpensesListScreen> {
   String? _selectedCategory; // null = All
   DateTimeRange? _selectedDateRange;
+  String _sortBy = 'newest'; // newest, oldest, amount_high, amount_low
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   Timer? _debounce;
@@ -121,16 +125,32 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
       backgroundColor: Colors.grey[50],
       appBar: AppBar(
         elevation: 0,
-        title: Text(
-          widget.roomName,
-          style: const TextStyle(fontWeight: FontWeight.bold),
+        scrolledUnderElevation: 0,
+        backgroundColor: Colors.white,
+        foregroundColor: const Color(0xFF0F172A),
+        centerTitle: true,
+        titleSpacing: 4,
+        title: Center(
+          child: Text(
+            widget.roomName,
+            textAlign: TextAlign.center,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontWeight: FontWeight.w700,
+              fontSize: 18,
+              color: Color(0xFF0F172A),
+            ),
+          ),
         ),
         actions: [
-          // Payment History Button
-          IconButton(
-            tooltip: 'Payment History',
-            icon: const Icon(Icons.payments_outlined),
-            onPressed: () {
+          // Cash / UPI Payments Pill
+          _buildAppBarPill(
+            tooltip: 'Cash / UPI Payments',
+            icon: Icons.payments_outlined,
+            iconColor: const Color(0xFF059669),
+            backgroundColor: const Color(0xFF10B981).withValues(alpha: 0.12),
+            onTap: () {
               Navigator.push(
                 context,
                 MaterialPageRoute(
@@ -139,57 +159,115 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
               );
             },
           ),
-          // Audit Log Button
-          IconButton(
-            tooltip: 'Activity Log',
-            icon: const Icon(Icons.history),
-            onPressed: () {
+          const SizedBox(width: 6),
+          // Analytics Pill
+          _buildAppBarPill(
+            tooltip: 'Expense Analytics',
+            icon: Icons.insights_rounded,
+            iconColor: Theme.of(context).colorScheme.primary,
+            backgroundColor: Theme.of(
+              context,
+            ).colorScheme.primary.withValues(alpha: 0.1),
+            onTap: _openAnalytics,
+          ),
+          const SizedBox(width: 6),
+          // Balances Gradient Pill
+          _buildAppBarPill(
+            tooltip: 'Balances',
+            icon: Icons.account_balance_wallet_rounded,
+            iconColor: Colors.white,
+            gradient: LinearGradient(
+              colors: [
+                Theme.of(context).colorScheme.primary,
+                Theme.of(context).colorScheme.primary.withValues(alpha: 0.78),
+              ],
+            ),
+            onTap: () {
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => ExpenseAuditLogScreen(roomId: widget.roomId),
+                  builder: (_) => BalancesScreen(roomId: widget.roomId),
                 ),
               );
             },
           ),
-          Container(
-            margin: const EdgeInsets.only(right: 8),
-            child: IconButton(
-              tooltip: 'Balances',
-              icon: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [
-                      Theme.of(context).colorScheme.primary,
-                      Theme.of(
-                        context,
-                      ).colorScheme.primary.withValues(alpha: 0.7),
+          const SizedBox(width: 6),
+          // More Actions Menu (Room Activity, Export)
+          Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: PopupMenuButton<String>(
+              tooltip: 'More Options',
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(16),
+              ),
+              offset: const Offset(0, 44),
+              onSelected: (value) {
+                if (value == 'payments') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          PaymentHistoryScreen(roomId: widget.roomId),
+                    ),
+                  );
+                } else if (value == 'activity') {
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (_) =>
+                          ExpenseAuditLogScreen(roomId: widget.roomId),
+                    ),
+                  );
+                } else if (value == 'export') {
+                  _handleExport(context);
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'payments',
+                  child: Row(
+                    children: [
+                      Icon(Icons.payments_outlined, size: 20),
+                      SizedBox(width: 12),
+                      Text('Cash / UPI Payments'),
                     ],
                   ),
-                  borderRadius: BorderRadius.circular(12),
+                ),
+                PopupMenuItem(
+                  value: 'activity',
+                  child: Row(
+                    children: [
+                      Icon(Icons.history_rounded, size: 20),
+                      SizedBox(width: 12),
+                      Text('Room Activity'),
+                    ],
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'export',
+                  child: Row(
+                    children: [
+                      Icon(Icons.file_download_outlined, size: 20),
+                      SizedBox(width: 12),
+                      Text('Export Report'),
+                    ],
+                  ),
+                ),
+              ],
+              child: Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF1F5F9),
+                  borderRadius: BorderRadius.circular(11),
                 ),
                 child: const Icon(
-                  Icons.account_balance_wallet_rounded,
-                  color: Colors.white,
+                  Icons.more_vert_rounded,
                   size: 20,
+                  color: Color(0xFF0F172A),
                 ),
               ),
-              onPressed: () {
-                Navigator.push(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => BalancesScreen(roomId: widget.roomId),
-                  ),
-                );
-              },
             ),
-          ),
-          // Export Button (Premium)
-          IconButton(
-            tooltip: 'Export Data',
-            icon: const Icon(Icons.file_download),
-            onPressed: () => _handleExport(context),
           ),
         ],
       ),
@@ -269,6 +347,16 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                 return matchesCategory && matchesSearch && matchesDate;
               }).toList();
 
+              if (_sortBy == 'oldest') {
+                expenses.sort((a, b) => a.createdAt.compareTo(b.createdAt));
+              } else if (_sortBy == 'amount_high') {
+                expenses.sort((a, b) => b.amount.compareTo(a.amount));
+              } else if (_sortBy == 'amount_low') {
+                expenses.sort((a, b) => a.amount.compareTo(b.amount));
+              } else {
+                expenses.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+              }
+
               double total = 0;
               for (final e in expenses) {
                 total += e.amount;
@@ -276,51 +364,89 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
 
               return CustomScrollView(
                 slivers: [
-                  // Search Bar
+                  // Search Bar + Filter Slider Button (like Community Market)
                   SliverToBoxAdapter(
                     child: Padding(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
-                      child: TextField(
-                        controller: _searchController,
-                        decoration: InputDecoration(
-                          hintText: 'Search expenses...',
-                          prefixIcon: const Icon(Icons.search),
-                          suffixIcon: _searchController.text.isNotEmpty
-                              ? IconButton(
-                                  icon: const Icon(Icons.close),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    _onSearchChanged('');
-                                    FocusScope.of(context).unfocus();
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Container(
+                              height: 44,
+                              decoration: BoxDecoration(
+                                color: Colors.white,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: const Color(0xFFE2E8F0),
+                                ),
+                                boxShadow: [
+                                  BoxShadow(
+                                    color: Colors.black.withValues(alpha: 0.03),
+                                    blurRadius: 8,
+                                    offset: const Offset(0, 2),
+                                  ),
+                                ],
+                              ),
+                              child: Center(
+                                child: TextField(
+                                  controller: _searchController,
+                                  style: const TextStyle(fontSize: 13.5),
+                                  decoration: InputDecoration(
+                                    isDense: true,
+                                    filled: false,
+                                    hintText: 'Search expenses...',
+                                    hintStyle: TextStyle(
+                                      color: Colors.grey[500],
+                                      fontSize: 13,
+                                    ),
+                                    prefixIcon: Icon(
+                                      Icons.search_rounded,
+                                      size: 19,
+                                      color: Colors.grey[500],
+                                    ),
+                                    prefixIconConstraints: const BoxConstraints(
+                                      minWidth: 36,
+                                      minHeight: 36,
+                                    ),
+                                    suffixIcon:
+                                        _searchController.text.isNotEmpty
+                                        ? IconButton(
+                                            padding: EdgeInsets.zero,
+                                            constraints: const BoxConstraints(
+                                              minWidth: 32,
+                                              minHeight: 32,
+                                            ),
+                                            icon: Icon(
+                                              Icons.close_rounded,
+                                              size: 17,
+                                              color: Colors.grey[600],
+                                            ),
+                                            onPressed: () {
+                                              _searchController.clear();
+                                              _onSearchChanged('');
+                                              FocusScope.of(context).unfocus();
+                                            },
+                                          )
+                                        : null,
+                                    border: InputBorder.none,
+                                    enabledBorder: InputBorder.none,
+                                    focusedBorder: InputBorder.none,
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      vertical: 10,
+                                      horizontal: 8,
+                                    ),
+                                  ),
+                                  onChanged: (val) {
+                                    setState(() {});
+                                    _onSearchChanged(val);
                                   },
-                                )
-                              : null,
-                          filled: true,
-                          fillColor: Colors.white,
-                          contentPadding: const EdgeInsets.symmetric(
-                            vertical: 0,
-                            horizontal: 20,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(30),
-                            borderSide: BorderSide.none,
-                          ),
-                          enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(30),
-                            borderSide: BorderSide.none,
-                          ),
-                          focusedBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(30),
-                            borderSide: BorderSide(
-                              color: Theme.of(context).primaryColor,
-                              width: 1,
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                        onChanged: (val) {
-                          setState(() {});
-                          _onSearchChanged(val);
-                        },
+                          const SizedBox(width: 10),
+                          _buildFilterTriggerButton(allCategories),
+                        ],
                       ),
                     ),
                   ),
@@ -393,103 +519,39 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                     ),
                   ),
 
-                  // Filter Chips
-                  SliverToBoxAdapter(
-                    child: SizedBox(
-                      height: 60,
-                      child: ListView(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 16),
-                        children: [
-                          // Date Filter Chip
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: FilterChip(
-                              label: Row(
-                                children: [
-                                  const Icon(Icons.date_range, size: 16),
-                                  const SizedBox(width: 4),
-                                  Text(
-                                    _selectedDateRange == null
-                                        ? 'Date'
-                                        : '${DateFormat('dd/MM').format(_selectedDateRange!.start)} - ${DateFormat('dd/MM').format(_selectedDateRange!.end)}',
-                                    style: TextStyle(
-                                      fontWeight: _selectedDateRange != null
-                                          ? FontWeight.bold
-                                          : FontWeight.normal,
-                                    ),
-                                  ),
-                                ],
+                  // Active Filter Summary (shown only when a filter/sort is active)
+                  if (_hasActiveFilters)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                        child: Wrap(
+                          spacing: 8,
+                          runSpacing: 6,
+                          children: [
+                            if (_selectedCategory != null)
+                              _buildActiveFilterBadge(
+                                label:
+                                    '${ExpenseCategory.getCategory(_selectedCategory!).icon} $_selectedCategory',
+                                onRemove: () =>
+                                    setState(() => _selectedCategory = null),
                               ),
-                              selected: _selectedDateRange != null,
-                              onSelected: (selected) {
-                                if (!selected) {
-                                  setState(() => _selectedDateRange = null);
-                                } else {
-                                  _pickDateRange();
-                                }
-                              },
-                              backgroundColor: Colors.white,
-                              selectedColor: Theme.of(
-                                context,
-                              ).colorScheme.primary.withValues(alpha: 0.2),
-                              checkmarkColor: Theme.of(
-                                context,
-                              ).colorScheme.primary,
-                            ),
-                          ),
-                          // All Filter
-                          Padding(
-                            padding: const EdgeInsets.only(right: 8),
-                            child: FilterChip(
-                              label: const Row(
-                                children: [
-                                  Icon(Icons.all_inclusive, size: 16),
-                                  SizedBox(width: 4),
-                                  Text('All'),
-                                ],
+                            if (_selectedDateRange != null)
+                              _buildActiveFilterBadge(
+                                label:
+                                    '📅 ${DateFormat('dd/MM').format(_selectedDateRange!.start)} - ${DateFormat('dd/MM').format(_selectedDateRange!.end)}',
+                                onRemove: () =>
+                                    setState(() => _selectedDateRange = null),
                               ),
-                              selected: _selectedCategory == null,
-                              onSelected: (_) {
-                                setState(() => _selectedCategory = null);
-                              },
-                              backgroundColor: Colors.white,
-                              selectedColor: Theme.of(
-                                context,
-                              ).colorScheme.primary.withValues(alpha: 0.2),
-                              checkmarkColor: Theme.of(
-                                context,
-                              ).colorScheme.primary,
-                            ),
-                          ),
-                          // Categories
-                          ...allCategories.map(
-                            (cat) => Padding(
-                              padding: const EdgeInsets.only(right: 8),
-                              child: FilterChip(
-                                label: Text('${cat.icon} ${cat.name}'),
-                                selected: _selectedCategory == cat.name,
-                                onSelected: (sel) {
-                                  setState(
-                                    () => _selectedCategory = sel
-                                        ? cat.name
-                                        : null,
-                                  );
-                                },
-                                backgroundColor: Colors.white,
-                                selectedColor: Color(
-                                  cat.colorValue,
-                                ).withValues(alpha: 0.2),
-                                checkmarkColor: Color(cat.colorValue),
+                            if (_sortBy != 'newest')
+                              _buildActiveFilterBadge(
+                                label: '↕ ${_sortLabel(_sortBy)}',
+                                onRemove: () =>
+                                    setState(() => _sortBy = 'newest'),
                               ),
-                            ),
-                          ),
-                        ],
+                          ],
+                        ),
                       ),
                     ),
-                  ),
-
-                  const SliverToBoxAdapter(child: SizedBox(height: 8)),
 
                   // Expenses List or Empty State
                   if (expenses.isEmpty)
@@ -499,12 +561,9 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                         child: Column(
                           mainAxisAlignment: MainAxisAlignment.center,
                           children: [
-                            Icon(
-                              _searchQuery.isNotEmpty
-                                  ? Icons.search_off
-                                  : Icons.receipt_long_outlined,
-                              size: 80,
-                              color: Colors.grey[300],
+                            const EmptyStateIllustration(
+                              kind: EmptyStateKind.expenses,
+                              size: 136,
                             ),
                             const SizedBox(height: 16),
                             Text(
@@ -520,7 +579,7 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                             const SizedBox(height: 8),
                             if (_searchQuery.isEmpty)
                               Text(
-                                'Tap + to add your first expense',
+                                'Use the add button below to record your first expense',
                                 style: TextStyle(
                                   fontSize: 14,
                                   color: Colors.grey[500],
@@ -632,14 +691,13 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
       context: context,
       backgroundColor: Colors.transparent,
       builder: (BuildContext ctx) {
-        return Container(
-          decoration: BoxDecoration(
-            color: Theme.of(ctx).scaffoldBackgroundColor,
-            borderRadius: const BorderRadius.only(
-              topLeft: Radius.circular(20),
-              topRight: Radius.circular(20),
-            ),
+        return Material(
+          color: Theme.of(ctx).scaffoldBackgroundColor,
+          borderRadius: const BorderRadius.only(
+            topLeft: Radius.circular(20),
+            topRight: Radius.circular(20),
           ),
+          clipBehavior: Clip.antiAlias,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
@@ -672,12 +730,12 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                 subtitle: const Text('A purchase made for the group'),
                 onTap: () {
                   Navigator.pop(ctx);
-                  showModalBottomSheet(
-                    context: ctx,
-                    isScrollControlled: true,
-                    backgroundColor: Colors.transparent,
-                    builder: (context) =>
-                        AddExpenseSheet(roomId: widget.roomId),
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) =>
+                          AddExpenseSheet(roomId: widget.roomId),
+                    ),
                   );
                 },
               ),
@@ -695,10 +753,10 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                   ),
                 ),
                 title: const Text(
-                  'Record Payment',
+                  'Cash / UPI Payment',
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),
-                subtitle: const Text('A payment within the group'),
+                subtitle: const Text('Record a cash or UPI payment in the group'),
                 onTap: () {
                   Navigator.pop(ctx);
                   Navigator.push(
@@ -758,11 +816,10 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
     await showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (ctx) => Container(
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
-        ),
+      builder: (ctx) => Material(
+        color: Colors.white,
+        borderRadius: const BorderRadius.vertical(top: Radius.circular(20)),
+        clipBehavior: Clip.antiAlias,
         child: SafeArea(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -867,5 +924,495 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
         ),
       );
     }
+  }
+
+  Widget _buildAppBarPill({
+    required String tooltip,
+    required IconData icon,
+    required Color iconColor,
+    Color? backgroundColor,
+    Gradient? gradient,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(11),
+          onTap: onTap,
+          child: Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: gradient == null ? backgroundColor : null,
+              gradient: gradient,
+              borderRadius: BorderRadius.circular(11),
+            ),
+            child: Icon(icon, size: 19, color: iconColor),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openAnalytics() async {
+    final map = await _fs.getRoomById(widget.roomId);
+    if (!mounted) return;
+    final room = map != null
+        ? Room.fromMap(map, widget.roomId)
+        : Room(
+            id: widget.roomId,
+            name: widget.roomName,
+            createdBy: '',
+            members: const [],
+            createdAt: DateTime.now(),
+            joinCode: '',
+          );
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ExpenseAnalyticsScreen(room: room)),
+    );
+  }
+
+  bool get _hasActiveFilters =>
+      _selectedCategory != null ||
+      _selectedDateRange != null ||
+      _sortBy != 'newest';
+
+  String _sortLabel(String sort) {
+    switch (sort) {
+      case 'oldest':
+        return 'Oldest First';
+      case 'amount_high':
+        return 'Amount: High to Low';
+      case 'amount_low':
+        return 'Amount: Low to High';
+      default:
+        return 'Newest First';
+    }
+  }
+
+  Widget _buildFilterTriggerButton(List<ExpenseCategory> allCategories) {
+    final primary = Theme.of(context).colorScheme.primary;
+    final active = _hasActiveFilters;
+
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        SizedBox(
+          height: 44,
+          child: Material(
+            color: active ? primary.withValues(alpha: 0.14) : Colors.white,
+            borderRadius: BorderRadius.circular(14),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(14),
+              onTap: () => _showExpenseFilterSheet(allCategories),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 13),
+                decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                    color: active ? primary : const Color(0xFFE2E8F0),
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.tune_rounded,
+                      size: 18,
+                      color: active ? primary : const Color(0xFF0F172A),
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Filter',
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color: active ? primary : const Color(0xFF0F172A),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        if (active)
+          Positioned(
+            right: -2,
+            top: -2,
+            child: Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: primary,
+                shape: BoxShape.circle,
+                border: Border.all(color: Colors.white, width: 1.5),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildActiveFilterBadge({
+    required String label,
+    required VoidCallback onRemove,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+      decoration: BoxDecoration(
+        color: primary.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: primary.withValues(alpha: 0.25)),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            label,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              color: primary,
+            ),
+          ),
+          const SizedBox(width: 5),
+          GestureDetector(
+            onTap: onRemove,
+            child: Icon(Icons.close_rounded, size: 14, color: primary),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _showExpenseFilterSheet(List<ExpenseCategory> allCategories) {
+    final primary = Theme.of(context).colorScheme.primary;
+    String tempSort = _sortBy;
+    String? tempCategory = _selectedCategory;
+    DateTimeRange? tempDateRange = _selectedDateRange;
+
+    showGeneralDialog(
+      context: context,
+      barrierDismissible: true,
+      barrierLabel: 'Sort & Filter',
+      barrierColor: Colors.black.withValues(alpha: 0.45),
+      transitionDuration: const Duration(milliseconds: 240),
+      pageBuilder: (ctx, anim1, anim2) {
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            final screenWidth = MediaQuery.of(ctx).size.width;
+            final drawerWidth = screenWidth * 0.82 > 330
+                ? 330.0
+                : screenWidth * 0.82;
+
+            Widget buildSectionTitle(String title) {
+              return Padding(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                child: Text(
+                  title.toUpperCase(),
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w800,
+                    letterSpacing: 1.0,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              );
+            }
+
+            Widget buildOptionTile({
+              required String label,
+              required bool selected,
+              required VoidCallback onTap,
+              IconData? icon,
+              String? emoji,
+              Color? activeColor,
+            }) {
+              final accent = activeColor ?? primary;
+              return InkWell(
+                onTap: onTap,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 11,
+                  ),
+                  color: selected
+                      ? accent.withValues(alpha: 0.08)
+                      : Colors.transparent,
+                  child: Row(
+                    children: [
+                      if (emoji != null)
+                        Text(emoji, style: const TextStyle(fontSize: 18))
+                      else if (icon != null)
+                        Icon(
+                          icon,
+                          size: 18,
+                          color: selected ? accent : const Color(0xFF64748B),
+                        ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Text(
+                          label,
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: selected
+                                ? FontWeight.w700
+                                : FontWeight.w500,
+                            color: selected ? accent : const Color(0xFF0F172A),
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        selected
+                            ? Icons.radio_button_checked_rounded
+                            : Icons.radio_button_off_rounded,
+                        size: 20,
+                        color: selected ? accent : const Color(0xFFCBD5E1),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            }
+
+            final now = DateTime.now();
+            final thisMonthRange = DateTimeRange(
+              start: DateTime(now.year, now.month, 1),
+              end: now,
+            );
+            final last7DaysRange = DateTimeRange(
+              start: now.subtract(const Duration(days: 6)),
+              end: now,
+            );
+
+            bool isSameRange(DateTimeRange? a, DateTimeRange b) {
+              if (a == null) return false;
+              return a.start.year == b.start.year &&
+                  a.start.month == b.start.month &&
+                  a.start.day == b.start.day &&
+                  a.end.year == b.end.year &&
+                  a.end.month == b.end.month &&
+                  a.end.day == b.end.day;
+            }
+
+            return Align(
+              alignment: Alignment.centerRight,
+              child: Container(
+                width: drawerWidth,
+                height: double.infinity,
+                decoration: BoxDecoration(
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.18),
+                      blurRadius: 20,
+                      offset: const Offset(-4, 0),
+                    ),
+                  ],
+                ),
+                child: Material(
+                  color: Colors.white,
+                  borderRadius: const BorderRadius.horizontal(
+                    left: Radius.circular(24),
+                  ),
+                  clipBehavior: Clip.antiAlias,
+                  child: SafeArea(
+                    child: Column(
+                      children: [
+                        // Header
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 8, 10),
+                          child: Row(
+                            children: [
+                              Icon(Icons.tune_rounded, color: primary),
+                              const SizedBox(width: 8),
+                              const Text(
+                                'Sort & Filter',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              const Spacer(),
+                              TextButton(
+                                onPressed: () {
+                                  tempSort = 'newest';
+                                  tempCategory = null;
+                                  tempDateRange = null;
+                                  setSheetState(() {});
+                                  setState(() {
+                                    _sortBy = 'newest';
+                                    _selectedCategory = null;
+                                    _selectedDateRange = null;
+                                  });
+                                },
+                                child: const Text('Reset'),
+                              ),
+                              IconButton(
+                                onPressed: () => Navigator.pop(ctx),
+                                icon: const Icon(
+                                  Icons.close_rounded,
+                                  color: Color(0xFF64748B),
+                                  size: 20,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const Divider(height: 1, color: Color(0xFFE2E8F0)),
+
+                        // Scrollable Instant-Apply Sections
+                        Expanded(
+                          child: ListView(
+                            padding: const EdgeInsets.only(bottom: 24),
+                            children: [
+                              buildSectionTitle('Sort By'),
+                              for (final opt in [
+                                ('newest', 'Newest First', Icons.schedule_rounded),
+                                ('oldest', 'Oldest First', Icons.history_rounded),
+                                (
+                                  'amount_high',
+                                  'Amount: High to Low',
+                                  Icons.arrow_downward_rounded,
+                                ),
+                                (
+                                  'amount_low',
+                                  'Amount: Low to High',
+                                  Icons.arrow_upward_rounded,
+                                ),
+                              ])
+                                buildOptionTile(
+                                  label: opt.$2,
+                                  icon: opt.$3,
+                                  selected: tempSort == opt.$1,
+                                  onTap: () {
+                                    tempSort = opt.$1;
+                                    setSheetState(() {});
+                                    setState(() => _sortBy = opt.$1);
+                                  },
+                                ),
+
+                              const Divider(height: 20, color: Color(0xFFE2E8F0)),
+                              buildSectionTitle('Date Range'),
+                              buildOptionTile(
+                                label: 'All Dates',
+                                icon: Icons.all_inclusive_rounded,
+                                selected: tempDateRange == null,
+                                onTap: () {
+                                  tempDateRange = null;
+                                  setSheetState(() {});
+                                  setState(() => _selectedDateRange = null);
+                                },
+                              ),
+                              buildOptionTile(
+                                label: 'Last 7 Days',
+                                icon: Icons.date_range_rounded,
+                                selected: isSameRange(
+                                  tempDateRange,
+                                  last7DaysRange,
+                                ),
+                                onTap: () {
+                                  tempDateRange = last7DaysRange;
+                                  setSheetState(() {});
+                                  setState(
+                                    () => _selectedDateRange = last7DaysRange,
+                                  );
+                                },
+                              ),
+                              buildOptionTile(
+                                label: 'This Month',
+                                icon: Icons.calendar_month_rounded,
+                                selected: isSameRange(
+                                  tempDateRange,
+                                  thisMonthRange,
+                                ),
+                                onTap: () {
+                                  tempDateRange = thisMonthRange;
+                                  setSheetState(() {});
+                                  setState(
+                                    () => _selectedDateRange = thisMonthRange,
+                                  );
+                                },
+                              ),
+                              buildOptionTile(
+                                label: tempDateRange != null &&
+                                        !isSameRange(
+                                          tempDateRange,
+                                          last7DaysRange,
+                                        ) &&
+                                        !isSameRange(
+                                          tempDateRange,
+                                          thisMonthRange,
+                                        )
+                                    ? 'Custom (${DateFormat('dd/MM').format(tempDateRange!.start)} - ${DateFormat('dd/MM').format(tempDateRange!.end)})'
+                                    : 'Custom Date Range...',
+                                icon: Icons.edit_calendar_rounded,
+                                selected: tempDateRange != null &&
+                                    !isSameRange(
+                                      tempDateRange,
+                                      last7DaysRange,
+                                    ) &&
+                                    !isSameRange(tempDateRange, thisMonthRange),
+                                onTap: () async {
+                                  await _pickDateRange();
+                                  tempDateRange = _selectedDateRange;
+                                  if (ctx.mounted) setSheetState(() {});
+                                },
+                              ),
+
+                              const Divider(height: 20, color: Color(0xFFE2E8F0)),
+                              buildSectionTitle('Category'),
+                              buildOptionTile(
+                                label: 'All Categories',
+                                icon: Icons.grid_view_rounded,
+                                selected: tempCategory == null,
+                                onTap: () {
+                                  tempCategory = null;
+                                  setSheetState(() {});
+                                  setState(() => _selectedCategory = null);
+                                },
+                              ),
+                              ...allCategories.map(
+                                (cat) => buildOptionTile(
+                                  label: cat.name,
+                                  emoji: cat.icon,
+                                  activeColor: Color(cat.colorValue),
+                                  selected: tempCategory == cat.name,
+                                  onTap: () {
+                                    tempCategory = tempCategory == cat.name
+                                        ? null
+                                        : cat.name;
+                                    setSheetState(() {});
+                                    setState(
+                                      () => _selectedCategory = tempCategory,
+                                    );
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
+          },
+        );
+      },
+      transitionBuilder: (ctx, anim1, anim2, child) {
+        final offsetAnim = Tween<Offset>(
+          begin: const Offset(1, 0),
+          end: Offset.zero,
+        ).animate(CurvedAnimation(parent: anim1, curve: Curves.easeOutCubic));
+        return SlideTransition(position: offsetAnim, child: child);
+      },
+    );
   }
 }

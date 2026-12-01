@@ -16,7 +16,8 @@ class LoginScreen extends StatefulWidget {
   State<LoginScreen> createState() => _LoginScreenState();
 }
 
-class _LoginScreenState extends State<LoginScreen> {
+class _LoginScreenState extends State<LoginScreen>
+    with SingleTickerProviderStateMixin {
   // Soft pastel claymorphism palette matching reference screens
   static const Color _bgTop = Color(0xFFF3F5FD);
   static const Color _bgBottom = Color(0xFFE9EDFA);
@@ -32,6 +33,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   final PageController _pageController = PageController();
   int _currentPage = 0;
+  late final AnimationController _pulseController;
 
   final _formKey = GlobalKey<FormState>();
   final _emailCtrl = TextEditingController();
@@ -128,7 +130,17 @@ class _LoginScreenState extends State<LoginScreen> {
   ];
 
   @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1200),
+    )..repeat(reverse: true);
+  }
+
+  @override
   void dispose() {
+    _pulseController.dispose();
     _pageController.dispose();
     _emailCtrl.dispose();
     _passCtrl.dispose();
@@ -469,9 +481,18 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                     ),
                     const SizedBox(height: 18),
-                    // Puffed 3D clay icon square with parallax
-                    Transform.translate(
-                      offset: Offset(delta * 34, 0),
+                    // Puffed 3D clay icon square with parallax + gentle float
+                    AnimatedBuilder(
+                      animation: _pulseController,
+                      builder: (context, child) {
+                        final t = Curves.easeInOut.transform(
+                          _pulseController.value,
+                        );
+                        return Transform.translate(
+                          offset: Offset(delta * 34, -4.0 * t),
+                          child: child,
+                        );
+                      },
                       child: Transform.scale(
                         scale: 1.0 - (absDelta * 0.14),
                         child: Container(
@@ -636,29 +657,72 @@ class _LoginScreenState extends State<LoginScreen> {
     final isLastSlide = _currentPage == 2;
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
-      child: Row(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 20),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
         children: [
-          Row(
-            children: List.generate(4, (index) {
-              final active = _currentPage == index;
-              return AnimatedContainer(
-                duration: const Duration(milliseconds: 220),
-                margin: const EdgeInsets.only(right: 7),
-                height: 8,
-                width: active ? 24 : 8,
-                decoration: BoxDecoration(
-                  color: active ? _accent : _shadowDark,
-                  borderRadius: BorderRadius.circular(10),
+          AnimatedBuilder(
+            animation: _pulseController,
+            builder: (context, _) {
+              final t = Curves.easeInOut.transform(_pulseController.value);
+              return Opacity(
+                opacity: 0.35 + (0.65 * t),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Transform.translate(
+                      offset: Offset(-4.0 * t, 0),
+                      child: const Icon(
+                        Icons.keyboard_double_arrow_left_rounded,
+                        size: 16,
+                        color: _accent,
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      isLastSlide
+                          ? 'Swipe or tap Get Started to Login'
+                          : 'Swipe or tap Next to continue',
+                      style: const TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: _textSecondary,
+                      ),
+                    ),
+                  ],
                 ),
               );
-            }),
+            },
           ),
-          const Spacer(),
-          _ClayGradientPillButton(
-            label: isLastSlide ? 'Get Started' : 'Next',
-            icon: Icons.arrow_forward_rounded,
-            onTap: () => _goToPage(_currentPage + 1),
+          const SizedBox(height: 10),
+          Row(
+            children: [
+              Row(
+                children: List.generate(4, (index) {
+                  final active = _currentPage == index;
+                  return GestureDetector(
+                    onTap: () => _goToPage(index),
+                    child: AnimatedContainer(
+                      duration: const Duration(milliseconds: 220),
+                      margin: const EdgeInsets.only(right: 7),
+                      height: 8,
+                      width: active ? 24 : 8,
+                      decoration: BoxDecoration(
+                        color: active ? _accent : _shadowDark,
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                    ),
+                  );
+                }),
+              ),
+              const Spacer(),
+              _ClayGradientPillButton(
+                label: isLastSlide ? 'Get Started' : 'Next',
+                icon: Icons.arrow_forward_rounded,
+                pulseAnimation: _pulseController,
+                onTap: () => _goToPage(_currentPage + 1),
+              ),
+            ],
           ),
         ],
       ),
@@ -1032,6 +1096,7 @@ class _ClayGradientPillButton extends StatelessWidget {
   final VoidCallback? onTap;
   final bool isFullWidth;
   final bool isLoading;
+  final Animation<double>? pulseAnimation;
 
   const _ClayGradientPillButton({
     required this.label,
@@ -1039,66 +1104,91 @@ class _ClayGradientPillButton extends StatelessWidget {
     required this.onTap,
     this.isFullWidth = false,
     this.isLoading = false,
+    this.pulseAnimation,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      width: isFullWidth ? double.infinity : null,
-      height: 50,
-      decoration: BoxDecoration(
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF8378FF), Color(0xFF5A4FF3)],
-        ),
-        borderRadius: BorderRadius.circular(25),
-        boxShadow: [
-          BoxShadow(
-            color: const Color(0xFF6C63FF).withValues(alpha: 0.35),
-            offset: const Offset(0, 8),
-            blurRadius: 18,
+    Widget buildButton(double pulse) {
+      return Transform.scale(
+        scale: 1.0 + (0.03 * pulse),
+        child: Container(
+          width: isFullWidth ? double.infinity : null,
+          height: 50,
+          decoration: BoxDecoration(
+            gradient: const LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFF8378FF), Color(0xFF5A4FF3)],
+            ),
+            borderRadius: BorderRadius.circular(25),
+            boxShadow: [
+              BoxShadow(
+                color: const Color(
+                  0xFF6C63FF,
+                ).withValues(alpha: 0.30 + (0.28 * pulse)),
+                offset: const Offset(0, 8),
+                blurRadius: 16 + (8 * pulse),
+              ),
+            ],
           ),
-        ],
-      ),
-      child: Material(
-        color: Colors.transparent,
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: BorderRadius.circular(25),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24),
-            child: Center(
-              child: isLoading
-                  ? const SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          label,
-                          style: const TextStyle(
+          child: Material(
+            color: Colors.transparent,
+            child: InkWell(
+              onTap: onTap,
+              borderRadius: BorderRadius.circular(25),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 24),
+                child: Center(
+                  child: isLoading
+                      ? const SizedBox(
+                          width: 20,
+                          height: 20,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
                             color: Colors.white,
-                            fontWeight: FontWeight.w700,
-                            fontSize: 15,
                           ),
+                        )
+                      : Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              label,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                fontSize: 15,
+                              ),
+                            ),
+                            if (icon != null) ...[
+                              const SizedBox(width: 8),
+                              Transform.translate(
+                                offset: Offset(4.0 * pulse, 0),
+                                child: Icon(
+                                  icon,
+                                  color: Colors.white,
+                                  size: 18,
+                                ),
+                              ),
+                            ],
+                          ],
                         ),
-                        if (icon != null) ...[
-                          const SizedBox(width: 8),
-                          Icon(icon, color: Colors.white, size: 18),
-                        ],
-                      ],
-                    ),
+                ),
+              ),
             ),
           ),
         ),
-      ),
+      );
+    }
+
+    if (pulseAnimation == null) {
+      return buildButton(0.0);
+    }
+
+    return AnimatedBuilder(
+      animation: pulseAnimation!,
+      builder: (context, _) =>
+          buildButton(Curves.easeInOut.transform(pulseAnimation!.value)),
     );
   }
 }

@@ -59,6 +59,8 @@ dependencies:
   shared_preferences: ^2.5.6
   geolocator: ^14.0.2
   geocoding: ^5.0.1
+  flutter_image_compress: ^2.5.1
+  firebase_ai: ^2.3.0
 
 dev_dependencies:
   flutter_test:

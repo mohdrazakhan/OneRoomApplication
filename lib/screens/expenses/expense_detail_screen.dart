@@ -74,12 +74,12 @@ class ExpenseDetailScreen extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.edit),
             onPressed: () async {
-              final result = await showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Colors.transparent,
-                builder: (context) =>
-                    AddExpenseSheet(roomId: roomId, expense: currentExpense),
+              final result = await Navigator.push<bool>(
+                context,
+                MaterialPageRoute(
+                  builder: (context) =>
+                      AddExpenseSheet(roomId: roomId, expense: currentExpense),
+                ),
               );
               if (result == true && context.mounted) {
                 Navigator.pop(context); // Go back to refresh the list

@@ -17,7 +17,7 @@ import 'services/firestore_service.dart';
 import 'services/local_cache_service.dart';
 import 'services/subscription_service.dart';
 import 'services/app_icon_service.dart';
-import 'app.dart'; // contains MyApp + AuthWrapper + routes
+import 'app.dart'; // contains MyApp + AuthWrapper + rou tes
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

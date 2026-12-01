@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart';
@@ -183,14 +184,28 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
         verificationCompleted:
             (firebase_auth.PhoneAuthCredential credential) async {
           _dismissVerificationScreen();
+          if (mounted) {
+            setState(() {
+              if (credential.smsCode != null &&
+                  credential.smsCode!.isNotEmpty) {
+                _otpCtrl.text = credential.smsCode!;
+              }
+              _loading = true;
+            });
+          }
           try {
             debugPrint('✅ Phone auto-verification successful');
             await authProvider.signInWithPhoneCredential(credential);
+            TextInput.finishAutofillContext();
             if (mounted) Navigator.of(context).pop();
           } on firebase_auth.FirebaseAuthException catch (e) {
-            if (mounted) _showMessage(_getPhoneAuthErrorMessage(e));
+            if (mounted) {
+              setState(() => _loading = false);
+              _showMessage(_getPhoneAuthErrorMessage(e));
+            }
           } catch (e) {
             if (mounted) {
+              setState(() => _loading = false);
               _showMessage('Auto-verification failed: ${e.toString()}');
             }
           }
@@ -253,6 +268,7 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
         smsCode: code,
       );
       await authProvider.signInWithPhoneCredential(credential);
+      TextInput.finishAutofillContext();
       if (mounted) Navigator.of(context).pop();
     } on firebase_auth.FirebaseAuthException catch (e) {
       if (mounted) {
@@ -508,32 +524,46 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
   }
 
   Widget _buildOtpInput() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16),
-      decoration: BoxDecoration(
-        color: _clayInner,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.95)),
-      ),
-      child: TextField(
-        controller: _otpCtrl,
-        keyboardType: TextInputType.number,
-        maxLength: 6,
-        textAlign: TextAlign.center,
-        style: const TextStyle(
-          fontSize: 24,
-          fontWeight: FontWeight.bold,
-          color: _textPrimary,
-          letterSpacing: 8.0,
+    return AutofillGroup(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        decoration: BoxDecoration(
+          color: _clayInner,
+          borderRadius: BorderRadius.circular(18),
+          border: Border.all(color: Colors.white.withValues(alpha: 0.95)),
         ),
-        decoration: const InputDecoration(
-          counterText: '',
-          hintText: '• • • • • •',
-          hintStyle: TextStyle(color: _textSecondary, letterSpacing: 8.0),
-          border: InputBorder.none,
-          enabledBorder: InputBorder.none,
-          focusedBorder: InputBorder.none,
-          contentPadding: EdgeInsets.symmetric(vertical: 14),
+        child: TextField(
+          controller: _otpCtrl,
+          autofocus: true,
+          keyboardType: TextInputType.number,
+          textInputAction: TextInputAction.done,
+          autofillHints: const [AutofillHints.oneTimeCode],
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          maxLength: 6,
+          textAlign: TextAlign.center,
+          onChanged: (value) {
+            if (value.length == 6 && !_loading) {
+              _verifyCode();
+            }
+          },
+          onSubmitted: (_) {
+            if (!_loading) _verifyCode();
+          },
+          style: const TextStyle(
+            fontSize: 24,
+            fontWeight: FontWeight.bold,
+            color: _textPrimary,
+            letterSpacing: 8.0,
+          ),
+          decoration: const InputDecoration(
+            counterText: '',
+            hintText: '• • • • • •',
+            hintStyle: TextStyle(color: _textSecondary, letterSpacing: 8.0),
+            border: InputBorder.none,
+            enabledBorder: InputBorder.none,
+            focusedBorder: InputBorder.none,
+            contentPadding: EdgeInsets.symmetric(vertical: 14),
+          ),
         ),
       ),
     );

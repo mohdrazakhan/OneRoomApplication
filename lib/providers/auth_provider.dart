@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'package:image_picker/image_picker.dart'; // Provides XFile
 import '../models/user_profile.dart';
 import '../services/local_cache_service.dart';
+import '../utils/image_compressor.dart';
 
 class AuthProvider extends ChangeNotifier {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -446,8 +447,8 @@ class AuthProvider extends ChangeNotifier {
       final storageRef = _storage.ref().child('users/$uid/profile.jpg');
 
       // Upload file
-      // Use putData for cross-platform support (works on web & mobile)
-      final bytes = await imageFile.readAsBytes();
+      // Compress HD image to <= 2 MB and upload with putData
+      final bytes = await ImageCompressor.compressXFileToMax2Mb(imageFile);
       await storageRef.putData(
         bytes,
         SettableMetadata(contentType: 'image/jpeg'),

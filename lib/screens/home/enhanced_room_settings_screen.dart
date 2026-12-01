@@ -13,6 +13,7 @@ import '../../services/subscription_service.dart';
 import '../../services/deep_link_service.dart';
 import 'package:flutter/services.dart';
 import '../../models/room.dart';
+import '../../utils/image_compressor.dart';
 import '../../services/firestore_service.dart';
 import '../../services/expense_export_service.dart';
 import 'expense_analytics_screen.dart';
@@ -153,8 +154,8 @@ class _EnhancedRoomSettingsScreenState
         'rooms/${widget.room.id}/photo_${DateTime.now().millisecondsSinceEpoch}.jpg',
       );
 
-      // Upload new photo (universal support)
-      final bytes = await image.readAsBytes();
+      // Compress HD image to <= 2 MB and upload
+      final bytes = await ImageCompressor.compressXFileToMax2Mb(image);
       final metadata = SettableMetadata(contentType: 'image/jpeg');
       final uploadTask = await storageRef.putData(bytes, metadata);
       final photoUrl = await uploadTask.ref.getDownloadURL();
@@ -207,18 +208,36 @@ class _EnhancedRoomSettingsScreenState
 
   Future<void> _changeRoomName() async {
     final controller = TextEditingController(text: _roomName);
+    final formKey = GlobalKey<FormState>();
 
     final newName = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Change Room Name'),
-        content: TextField(
-          controller: controller,
-          decoration: const InputDecoration(
-            labelText: 'Room Name',
-            hintText: 'Enter new room name',
+        content: Form(
+          key: formKey,
+          child: TextFormField(
+            controller: controller,
+            maxLength: 30,
+            decoration: const InputDecoration(
+              labelText: 'Room Name',
+              hintText: 'Enter new room name',
+            ),
+            autofocus: true,
+            validator: (value) {
+              final trimmed = value?.trim() ?? '';
+              if (trimmed.isEmpty) {
+                return 'Please enter a room name';
+              }
+              if (trimmed.length < 3) {
+                return 'Room name must be at least 3 characters';
+              }
+              if (trimmed.length > 30) {
+                return 'Room name cannot exceed 30 characters';
+              }
+              return null;
+            },
           ),
-          autofocus: true,
         ),
         actions: [
           TextButton(
@@ -226,7 +245,11 @@ class _EnhancedRoomSettingsScreenState
             child: const Text('Cancel'),
           ),
           TextButton(
-            onPressed: () => Navigator.pop(context, controller.text.trim()),
+            onPressed: () {
+              if (formKey.currentState?.validate() ?? false) {
+                Navigator.pop(context, controller.text.trim());
+              }
+            },
             child: const Text('Save'),
           ),
         ],

@@ -7,6 +7,7 @@ import '../../services/firestore_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../utils/formatters.dart';
 import '../tasks/my_tasks_dashboard.dart';
+import '../../widgets/empty_state_illustration.dart';
 
 class RoomNotificationsScreen extends StatefulWidget {
   final Room room;
@@ -93,10 +94,9 @@ class _RoomNotificationsScreenState extends State<RoomNotificationsScreen> {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Icons.notifications_none_rounded,
-                    size: 80,
-                    color: Colors.grey[400],
+                  const EmptyStateIllustration(
+                    kind: EmptyStateKind.notifications,
+                    size: 132,
                   ),
                   const SizedBox(height: 16),
                   Text(

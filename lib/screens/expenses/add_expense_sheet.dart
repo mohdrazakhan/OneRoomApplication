@@ -1,4 +1,5 @@
 // lib/screens/expenses/add_expense_sheet.dart
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart'; // kIsWeb
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -12,6 +13,8 @@ import 'dart:io'
 
 import '../../models/expense.dart';
 import '../../services/firestore_service.dart';
+import '../../utils/category_predictor.dart';
+import '../../widgets/safe_web_image.dart';
 
 enum SplitMethod { equal, percentage, exact }
 
@@ -28,6 +31,7 @@ class AddExpenseSheet extends StatefulWidget {
 class _AddExpenseSheetState extends State<AddExpenseSheet> {
   final _formKey = GlobalKey<FormState>();
   final _descriptionController = TextEditingController();
+  final _descriptionFocusNode = FocusNode();
   final _amountController = TextEditingController();
   final _notesController = TextEditingController();
 
@@ -37,10 +41,12 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
 
   List<String> _allParticipantUids = []; // Room participants
   Map<String, String> _memberNames = {}; // uid -> name
+  Map<String, String?> _memberPhotos = {}; // uid -> photoUrl
   bool _membersLoaded = false;
 
   // Selections
   String _selectedCategory = 'Other';
+  bool _categoryManuallySelected = false;
   String? _selectedPayer; // null = current user initially
   bool _isMultiPayer = false;
   Map<String, double> _payersMap = {}; // uid -> amount
@@ -50,7 +56,13 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
   // Split Data
   Set<String> _selectedSplitMembers = {}; // For Equal split
   final Map<String, double> _percentageSplits = {};
+  Set<String> _selectedPercentMembers = {};
+  final Set<String> _manuallyEditedPercent = {};
+  final Map<String, TextEditingController> _percentControllers = {};
   Map<String, double> _exactSplits = {};
+  Set<String> _selectedExactMembers = {};
+  final Set<String> _manuallyEditedExact = {};
+  final Map<String, TextEditingController> _exactControllers = {};
 
   // Custom Categories
   List<ExpenseCategory> _customCategories = [];
@@ -61,6 +73,11 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
   @override
   void initState() {
     super.initState();
+    if (widget.expense != null) {
+      _categoryManuallySelected = true;
+    }
+    _descriptionFocusNode.addListener(_onDescriptionFocusChanged);
+    CategoryPredictor.warmUp(roomId: widget.roomId);
     _loadRoomData();
   }
 
@@ -89,9 +106,10 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
       // Prefer current room membership, then include any legacy entries for backward compatibility.
       final uids = <String>{...currentMembers, ...legacyMemberUids}.toList();
 
-      // Fetch profiles to get names for dropdowns
+      // Fetch profiles to get names & photos for dropdowns/chips
       final profiles = await firestore.getUsersProfiles(uids);
       final names = <String, String>{};
+      final photos = <String, String?>{};
 
       for (var uid in uids) {
         final p = profiles[uid];
@@ -101,6 +119,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
               p['displayName'] ??
               p['name'] ??
               (p['email'] != null ? (p['email'] as String).split('@')[0] : uid);
+          photos[uid] = (p['photoUrl'] ?? p['photoURL']) as String?;
         }
         names[uid] = name;
       }
@@ -136,6 +155,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
         setState(() {
           _allParticipantUids = [...uids, ...guestUids];
           _memberNames = names;
+          _memberPhotos = photos;
           _membersLoaded = true;
 
           _initializeFromExpense();
@@ -153,6 +173,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
       _amountController.text = e.amount.toString();
       _notesController.text = e.notes ?? '';
       _selectedCategory = e.category;
+      _categoryManuallySelected = true;
 
       // Payer Logic
       if (e.payers != null && e.payers!.length > 1) {
@@ -214,13 +235,91 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
 
   @override
   void dispose() {
+    _descriptionFocusNode.removeListener(_onDescriptionFocusChanged);
+    _descriptionFocusNode.dispose();
     _descriptionController.dispose();
     _amountController.dispose();
     _notesController.dispose();
     for (var c in _payerControllers.values) {
       c.dispose();
     }
+    for (var c in _percentControllers.values) {
+      c.dispose();
+    }
+    for (var c in _exactControllers.values) {
+      c.dispose();
+    }
     super.dispose();
+  }
+
+  /// While typing, ONLY check local cache & offline keywords (0 AI/DB calls).
+  void _onProductNameChanged(String val) {
+    if (_categoryManuallySelected) return;
+
+    final localCategory = CategoryPredictor.predictLocal(
+      val,
+      roomId: widget.roomId,
+    );
+    final trimmed = val.trim();
+    if (localCategory != 'Other' || trimmed.isEmpty) {
+      if (localCategory != _selectedCategory) {
+        setState(() => _selectedCategory = localCategory);
+      }
+    }
+  }
+
+  /// Only when the user leaves the Name of Product field (taps Amount, Category, etc.)
+  /// and local storage didn't match, check Firestore DB and AI fallback.
+  Future<void> _onDescriptionFocusChanged() async {
+    if (_descriptionFocusNode.hasFocus || _categoryManuallySelected) return;
+    final trimmed = _descriptionController.text.trim();
+    if (trimmed.length < 2) return;
+
+    final localCategory = CategoryPredictor.predictLocal(
+      trimmed,
+      roomId: widget.roomId,
+    );
+    if (localCategory != 'Other') {
+      if (localCategory != _selectedCategory && mounted) {
+        setState(() => _selectedCategory = localCategory);
+      }
+      return;
+    }
+
+    final aiCategory = await CategoryPredictor.predictWithAiFallback(
+      trimmed,
+      roomId: widget.roomId,
+    );
+    if (!mounted || _categoryManuallySelected) return;
+    if (_descriptionController.text.trim() != trimmed) return;
+    if (aiCategory != 'Other' && aiCategory != _selectedCategory) {
+      setState(() => _selectedCategory = aiCategory);
+    }
+  }
+
+  String _formatPercent(double val) {
+    if ((val - val.roundToDouble()).abs() < 0.005) {
+      return val.round().toString();
+    }
+    return val.toStringAsFixed(2).replaceFirst(RegExp(r'\.?0+$'), '');
+  }
+
+  TextEditingController _getPercentController(String uid, double percent) {
+    if (!_percentControllers.containsKey(uid)) {
+      _percentControllers[uid] = TextEditingController(
+        text: _formatPercent(percent),
+      );
+    }
+    return _percentControllers[uid]!;
+  }
+
+  TextEditingController _getExactController(String uid, double amount) {
+    if (!_exactControllers.containsKey(uid)) {
+      _exactControllers[uid] = TextEditingController(
+        text: _formatPercent(amount),
+      );
+    }
+    return _exactControllers[uid]!;
   }
 
   TextEditingController _getPayerController(String uid, double amount) {
@@ -244,38 +343,766 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
 
   @override
   Widget build(BuildContext context) {
-    // If data not loaded yet, show loader
+    final theme = Theme.of(context);
+    final primaryColor = theme.colorScheme.primary;
+    final isEdit = widget.expense != null;
+
     if (!_membersLoaded) {
-      return Container(
-        height: 300,
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      return Scaffold(
+        backgroundColor: const Color(0xFFF4F6FC),
+        appBar: AppBar(
+          backgroundColor: primaryColor,
+          foregroundColor: Colors.white,
+          title: Text(isEdit ? 'Edit Expense' : 'Add Expense'),
         ),
-        child: const Center(child: CircularProgressIndicator()),
+        body: const Center(child: CircularProgressIndicator()),
       );
     }
 
-    return Padding(
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom,
-      ),
-      child: Container(
-        decoration: const BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+    return Scaffold(
+      backgroundColor: const Color(0xFFF4F6FC),
+      body: Column(
+        children: [
+          // Full-page Gradient Header
+          Container(
+            decoration: BoxDecoration(
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [
+                  primaryColor,
+                  Color.lerp(primaryColor, Colors.indigo, 0.25)!,
+                ],
+              ),
+            ),
+            child: SafeArea(
+              bottom: false,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 10, 16, 16),
+                child: Row(
+                  children: [
+                    Material(
+                      color: Colors.white.withValues(alpha: 0.18),
+                      borderRadius: BorderRadius.circular(12),
+                      child: InkWell(
+                        onTap: () => Navigator.pop(context),
+                        borderRadius: BorderRadius.circular(12),
+                        child: const Padding(
+                          padding: EdgeInsets.all(8),
+                          child: Icon(
+                            Icons.arrow_back_rounded,
+                            color: Colors.white,
+                            size: 20,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Container(
+                      padding: const EdgeInsets.all(8),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.18),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: Icon(
+                        isEdit
+                            ? Icons.edit_note_rounded
+                            : Icons.add_card_rounded,
+                        color: Colors.white,
+                        size: 20,
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            isEdit ? 'Edit Expense' : 'Add Expense',
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 18.5,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
+                          Text(
+                            isEdit
+                                ? 'Update amount, payer, or split'
+                                : 'Split a bill with your roommates',
+                            style: TextStyle(
+                              color: Colors.white.withValues(alpha: 0.8),
+                              fontSize: 12,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // Scrollable Content
+          Expanded(
+            child: Form(
+              key: _formKey,
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 28),
+                children: [
+                        // Card 1: Description, Amount & Category
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.04),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              TextFormField(
+                                controller: _descriptionController,
+                                focusNode: _descriptionFocusNode,
+                                textInputAction: TextInputAction.next,
+                                maxLength: 50,
+                                onChanged: _onProductNameChanged,
+                                decoration: InputDecoration(
+                                  labelText: 'Name of Product',
+                                  hintText: 'e.g., Groceries, Dinner, Electricity',
+                                  filled: true,
+                                  fillColor: const Color(0xFFF8FAFF),
+                                  prefixIcon: Icon(
+                                    Icons.shopping_bag_outlined,
+                                    size: 20,
+                                    color: primaryColor,
+                                  ),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: const BorderSide(
+                                      color: Color(0xFFE2E8F0),
+                                    ),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: const BorderSide(
+                                      color: Color(0xFFE2E8F0),
+                                    ),
+                                  ),
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 15,
+                                  ),
+                                ),
+                                validator: (val) {
+                                  final trimmed = val?.trim() ?? '';
+                                  if (trimmed.isEmpty) return 'Required';
+                                  if (trimmed.length > 50) {
+                                    return 'Max 50 characters';
+                                  }
+                                  return null;
+                                },
+                              ),
+                              const SizedBox(height: 12),
+                              Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(
+                                    flex: 1,
+                                    child: TextFormField(
+                                      controller: _amountController,
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.w700,
+                                        fontSize: 16,
+                                        color: primaryColor,
+                                      ),
+                                      decoration: InputDecoration(
+                                        labelText: 'Amount',
+                                        helperText: 'Max ₹10,00,000',
+                                        helperStyle: TextStyle(
+                                          fontSize: 10.5,
+                                          color: Colors.grey[500],
+                                        ),
+                                        filled: true,
+                                        fillColor: const Color(0xFFF8FAFF),
+                                        prefixIcon: Icon(
+                                          Icons.currency_rupee,
+                                          size: 19,
+                                          color: primaryColor,
+                                        ),
+                                        border: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
+                                          borderSide: const BorderSide(
+                                            color: Color(0xFFE2E8F0),
+                                          ),
+                                        ),
+                                        enabledBorder: OutlineInputBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
+                                          borderSide: const BorderSide(
+                                            color: Color(0xFFE2E8F0),
+                                          ),
+                                        ),
+                                        contentPadding:
+                                            const EdgeInsets.symmetric(
+                                              horizontal: 10,
+                                              vertical: 15,
+                                            ),
+                                      ),
+                                      keyboardType:
+                                          const TextInputType.numberWithOptions(
+                                            decimal: true,
+                                            signed: false,
+                                          ),
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.allow(
+                                          RegExp(r'^\d*\.?\d{0,2}'),
+                                        ),
+                                        TextInputFormatter.withFunction((
+                                          oldValue,
+                                          newValue,
+                                        ) {
+                                          if (newValue.text.isEmpty) {
+                                            return newValue;
+                                          }
+                                          final parsed = double.tryParse(
+                                            newValue.text,
+                                          );
+                                          if (parsed == null ||
+                                              parsed > 1000000) {
+                                            return oldValue;
+                                          }
+                                          return newValue;
+                                        }),
+                                      ],
+                                      validator: (val) {
+                                        if (val == null || val.trim().isEmpty) {
+                                          return 'Required';
+                                        }
+                                        final parsed = double.tryParse(
+                                          val.trim(),
+                                        );
+                                        if (parsed == null) {
+                                          return 'Invalid amount';
+                                        }
+                                        if (parsed <= 0) {
+                                          return 'Must be > 0';
+                                        }
+                                        if (parsed > 1000000) {
+                                          return 'Max ₹10,00,000';
+                                        }
+                                        return null;
+                                      },
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(child: _buildCategoryDropdown()),
+                                ],
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Card 2: Who Paid
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.04),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              if (!_isMultiPayer) ...[
+                                const Text(
+                                  'Who Paid?',
+                                  style: TextStyle(
+                                    fontWeight: FontWeight.w700,
+                                    fontSize: 15,
+                                    color: Color(0xFF1A1F36),
+                                  ),
+                                ),
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Select who paid, or choose Multiple People.',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.grey[600],
+                                  ),
+                                ),
+                                const SizedBox(height: 12),
+                              ],
+                              _buildPayerDropdown(),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Card 3: Split Method & Split Among
+                        Container(
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.04),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              _buildSplitMethodSelector(),
+                              const SizedBox(height: 16),
+                              _buildSplitSection(),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+
+                        // Card 4: Notes & Receipt
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.white,
+                            borderRadius: BorderRadius.circular(20),
+                            boxShadow: [
+                              BoxShadow(
+                                color: Colors.black.withValues(alpha: 0.04),
+                                blurRadius: 12,
+                                offset: const Offset(0, 4),
+                              ),
+                            ],
+                          ),
+                          child: ExpansionTile(
+                            shape: const Border(),
+                            collapsedShape: const Border(),
+                            leading: Icon(
+                              Icons.notes_rounded,
+                              color: primaryColor,
+                              size: 20,
+                            ),
+                            title: const Text(
+                              'Add Notes & Receipt',
+                              style: TextStyle(
+                                fontSize: 14.5,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF1A1F36),
+                              ),
+                            ),
+                            tilePadding: EdgeInsets.zero,
+                            childrenPadding: const EdgeInsets.only(bottom: 12),
+                            children: [
+                              TextFormField(
+                                controller: _notesController,
+                                decoration: InputDecoration(
+                                  labelText: 'Notes',
+                                  filled: true,
+                                  fillColor: const Color(0xFFF8FAFF),
+                                  border: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: const BorderSide(
+                                      color: Color(0xFFE2E8F0),
+                                    ),
+                                  ),
+                                  enabledBorder: OutlineInputBorder(
+                                    borderRadius: BorderRadius.circular(14),
+                                    borderSide: const BorderSide(
+                                      color: Color(0xFFE2E8F0),
+                                    ),
+                                  ),
+                                ),
+                                maxLines: 2,
+                              ),
+                              const SizedBox(height: 12),
+                              if (_receiptImage != null)
+                                Stack(
+                                  children: [
+                                    GestureDetector(
+                                      onTap: () {
+                                        showDialog(
+                                          context: context,
+                                          builder: (ctx) => Dialog.fullscreen(
+                                            backgroundColor: Colors.black,
+                                            child: Stack(
+                                              children: [
+                                                Center(
+                                                  child: InteractiveViewer(
+                                                    minScale: 0.8,
+                                                    maxScale: 4.0,
+                                                    child: kIsWeb
+                                                        ? Image.network(
+                                                            _receiptImage!.path,
+                                                            fit: BoxFit.contain,
+                                                          )
+                                                        : Image.file(
+                                                            File(
+                                                              _receiptImage!
+                                                                  .path,
+                                                            ),
+                                                            fit: BoxFit.contain,
+                                                          ),
+                                                  ),
+                                                ),
+                                                SafeArea(
+                                                  child: Align(
+                                                    alignment:
+                                                        Alignment.topRight,
+                                                    child: Padding(
+                                                      padding:
+                                                          const EdgeInsets.all(
+                                                            16,
+                                                          ),
+                                                      child: CircleAvatar(
+                                                        backgroundColor:
+                                                            Colors.black54,
+                                                        child: IconButton(
+                                                          icon: const Icon(
+                                                            Icons.close_rounded,
+                                                            color: Colors.white,
+                                                          ),
+                                                          onPressed: () =>
+                                                              Navigator.pop(
+                                                                ctx,
+                                                              ),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        );
+                                      },
+                                      child: Container(
+                                        width: double.infinity,
+                                        constraints: const BoxConstraints(
+                                          maxHeight: 280,
+                                        ),
+                                        decoration: BoxDecoration(
+                                          color: const Color(0xFFF8FAFF),
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
+                                          border: Border.all(
+                                            color: const Color(0xFFE2E8F0),
+                                          ),
+                                        ),
+                                        child: ClipRRect(
+                                          borderRadius: BorderRadius.circular(
+                                            13,
+                                          ),
+                                          child: kIsWeb
+                                              ? Image.network(
+                                                  _receiptImage!.path,
+                                                  width: double.infinity,
+                                                  fit: BoxFit.contain,
+                                                )
+                                              : Image.file(
+                                                  File(_receiptImage!.path),
+                                                  width: double.infinity,
+                                                  fit: BoxFit.contain,
+                                                  cacheWidth: 1440,
+                                                  gaplessPlayback: true,
+                                                ),
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      right: 8,
+                                      top: 8,
+                                      child: GestureDetector(
+                                        onTap: () => setState(
+                                          () => _receiptImage = null,
+                                        ),
+                                        child: const CircleAvatar(
+                                          radius: 14,
+                                          backgroundColor: Colors.black54,
+                                          child: Icon(
+                                            Icons.close,
+                                            size: 16,
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                    Positioned(
+                                      right: 8,
+                                      bottom: 8,
+                                      child: IgnorePointer(
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 8,
+                                            vertical: 4,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: Colors.black54,
+                                            borderRadius: BorderRadius.circular(
+                                              8,
+                                            ),
+                                          ),
+                                          child: const Row(
+                                            mainAxisSize: MainAxisSize.min,
+                                            children: [
+                                              Icon(
+                                                Icons.zoom_out_map_rounded,
+                                                size: 13,
+                                                color: Colors.white,
+                                              ),
+                                              SizedBox(width: 4),
+                                              Text(
+                                                'Tap to view full',
+                                                style: TextStyle(
+                                                  color: Colors.white,
+                                                  fontSize: 10.5,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                              ),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                )
+                              else
+                                OutlinedButton.icon(
+                                  onPressed: _pickReceipt,
+                                  icon: Icon(
+                                    Icons.camera_alt_rounded,
+                                    color: primaryColor,
+                                  ),
+                                  label: Text(
+                                    'Attach Receipt',
+                                    style: TextStyle(color: primaryColor),
+                                  ),
+                                  style: OutlinedButton.styleFrom(
+                                    minimumSize: const Size(
+                                      double.infinity,
+                                      46,
+                                    ),
+                                    side: BorderSide(
+                                      color: primaryColor.withValues(
+                                        alpha: 0.35,
+                                      ),
+                                    ),
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(14),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+
+                        const SizedBox(height: 20),
+
+                        // Gradient Primary Save Button
+                        Container(
+                          width: double.infinity,
+                          height: 52,
+                          decoration: BoxDecoration(
+                            gradient: const LinearGradient(
+                              begin: Alignment.topLeft,
+                              end: Alignment.bottomRight,
+                              colors: [Color(0xFF8378FF), Color(0xFF5A4FF3)],
+                            ),
+                            borderRadius: BorderRadius.circular(16),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(
+                                  0xFF6C63FF,
+                                ).withValues(alpha: 0.32),
+                                offset: const Offset(0, 6),
+                                blurRadius: 16,
+                              ),
+                            ],
+                          ),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              onTap: _isLoading ? null : _saveExpense,
+                              borderRadius: BorderRadius.circular(16),
+                              child: Center(
+                                child: _isLoading
+                                    ? const SizedBox(
+                                        height: 22,
+                                        width: 22,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Icon(
+                                            isEdit
+                                                ? Icons.check_circle_rounded
+                                                : Icons.add_circle_rounded,
+                                            color: Colors.white,
+                                            size: 20,
+                                          ),
+                                          const SizedBox(width: 8),
+                                          Text(
+                                            isEdit
+                                                ? 'Save Changes'
+                                                : 'Add Expense',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 16,
+                                              fontWeight: FontWeight.w700,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 16),
+                      ],
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          );
+  }
+
+  static const Map<String, String> _categoryHints = {
+    'Food': 'Meals, thali, tiffin',
+    'Snacks': 'Pizza, burger, rolls',
+    'Groceries': 'Sabzi, milk, kirana',
+    'Utilities': 'Bijli, wifi, gas',
+    'Rent': 'Room rent, PG',
+    'Transport': 'Auto, cab, petrol',
+    'Health': 'Medicine, doctor',
+    'Shopping': 'Clothes, personal',
+    'Electronics': 'Laptop, charger',
+    'Maintenance': 'Repair, plumber',
+    'Stationery': 'Books, office, xerox',
+    'Fitness': 'Gym, protein, sports',
+    'Trips': 'Weekend, train, stay',
+    'Entertainment': 'Movies, OTT, games',
+    'Cleaning': 'Soap, pocha, maid',
+    'Other': 'Anything else',
+  };
+
+  Widget _buildCategoryDropdown() {
+    final allCategories = [...ExpenseCategory.categories, ..._customCategories];
+    final currentCat = allCategories.firstWhere(
+      (c) => c.name == _selectedCategory,
+      orElse: () => ExpenseCategory.getCategory(_selectedCategory),
+    );
+    final catColor = Color(currentCat.colorValue);
+
+    return InkWell(
+      borderRadius: BorderRadius.circular(14),
+      onTap: () => _showCategoryPickerSheet(allCategories),
+      child: InputDecorator(
+        decoration: InputDecoration(
+          labelText: 'Category',
+          filled: true,
+          fillColor: const Color(0xFFF8FAFF),
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 11,
+          ),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+          ),
         ),
-        child: DraggableScrollableSheet(
-          initialChildSize: 0.9,
-          minChildSize: 0.5,
-          maxChildSize: 0.95,
-          expand: false,
-          builder: (context, scrollController) {
-            return Column(
+        child: Row(
+          children: [
+            Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: catColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Text(
+                currentCat.icon,
+                style: const TextStyle(fontSize: 16),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                currentCat.name,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 14,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 20,
+              color: Colors.grey[600],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showCategoryPickerSheet(
+    List<ExpenseCategory> allCategories,
+  ) async {
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: Colors.transparent,
+      builder: (sheetContext) {
+        return Container(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.of(sheetContext).size.height * 0.72,
+          ),
+          decoration: const BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
+          ),
+          child: SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
               children: [
-                // Handle
+                const SizedBox(height: 10),
                 Container(
-                  margin: const EdgeInsets.symmetric(vertical: 12),
                   width: 40,
                   height: 4,
                   decoration: BoxDecoration(
@@ -283,370 +1110,146 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                     borderRadius: BorderRadius.circular(2),
                   ),
                 ),
-
-                // Header
                 Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 8,
-                  ),
+                  padding: const EdgeInsets.fromLTRB(20, 14, 14, 8),
                   child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
                     children: [
-                      Text(
-                        widget.expense == null ? 'Add Expense' : 'Edit Expense',
-                        style: const TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.bold,
+                      const Text(
+                        'Select Category',
+                        style: TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFF0F172A),
                         ),
                       ),
+                      const Spacer(),
                       IconButton(
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.pop(context),
+                        icon: const Icon(Icons.close_rounded, size: 22),
+                        onPressed: () => Navigator.pop(sheetContext),
                       ),
                     ],
                   ),
                 ),
-                const Divider(height: 1),
-
-                // Scrollable Content
-                Expanded(
-                  child: Form(
-                    key: _formKey,
-                    child: ListView(
-                      controller: scrollController,
-                      padding: const EdgeInsets.all(20),
-                      children: [
-                        // Row 1: Description (Full Width)
-                        TextFormField(
-                          controller: _descriptionController,
-                          decoration: InputDecoration(
-                            labelText: 'Description',
-                            prefixIcon: const Icon(
-                              Icons.description_outlined,
-                              size: 20,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(12),
-                            ),
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 16,
-                            ),
-                          ),
-                          validator: (val) =>
-                              (val == null || val.isEmpty) ? 'Required' : null,
+                Flexible(
+                  child: GridView.builder(
+                    shrinkWrap: true,
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 20),
+                    gridDelegate:
+                        const SliverGridDelegateWithFixedCrossAxisCount(
+                          crossAxisCount: 2,
+                          mainAxisSpacing: 10,
+                          crossAxisSpacing: 10,
+                          childAspectRatio: 2.35,
                         ),
-                        const SizedBox(height: 16),
+                    itemCount: allCategories.length,
+                    itemBuilder: (context, index) {
+                      final cat = allCategories[index];
+                      final isSelected = cat.name == _selectedCategory;
+                      final color = Color(cat.colorValue);
+                      final hint = _categoryHints[cat.name] ?? 'Custom';
+                      final isCustom = _customCategories.contains(cat);
 
-                        // Row 2: Amount + Category
-                        Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            // Amount
-                            Expanded(
-                              flex: 1,
-                              child: TextFormField(
-                                controller: _amountController,
-                                decoration: InputDecoration(
-                                  labelText: 'Amount',
-                                  prefixIcon: const Icon(
-                                    Icons.currency_rupee,
-                                    size: 20,
-                                  ),
-                                  border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 10,
-                                    vertical: 16,
-                                  ),
-                                ),
-                                keyboardType:
-                                    const TextInputType.numberWithOptions(
-                                      decimal: true,
-                                    ),
-                                inputFormatters: [
-                                  FilteringTextInputFormatter.allow(
-                                    RegExp(r'^\d+\.?\d{0,2}'),
-                                  ),
-                                ],
-                                validator: (val) => (val == null || val.isEmpty)
-                                    ? 'Required'
-                                    : null,
+                      return Material(
+                        color: isSelected
+                            ? color.withValues(alpha: 0.12)
+                            : const Color(0xFFF8FAFC),
+                        borderRadius: BorderRadius.circular(14),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(14),
+                          onTap: () => Navigator.pop(sheetContext, cat.name),
+                          onLongPress: isCustom
+                              ? () {
+                                  Navigator.pop(sheetContext);
+                                  _deleteCustomCategory(cat);
+                                }
+                              : null,
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 8,
+                            ),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              border: Border.all(
+                                color: isSelected
+                                    ? color
+                                    : const Color(0xFFE2E8F0),
+                                width: isSelected ? 1.6 : 1,
                               ),
                             ),
-                            const SizedBox(width: 12),
-                            // Category (Half)
-                            Expanded(child: _buildCategoryDropdown()),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-
-                        // Row 3: Who Paid (Full Width)
-                        _buildPayerDropdown(),
-                        const SizedBox(height: 16),
-
-                        // Second Row of Options: Split Method
-                        _buildSplitMethodSelector(),
-                        const SizedBox(height: 16),
-
-                        // Dynamic Split Section
-                        _buildSplitSection(),
-                        const SizedBox(height: 16),
-
-                        // Notes & Receipt
-                        ExpansionTile(
-                          title: const Text(
-                            'Add Notes & Receipt',
-                            style: TextStyle(fontSize: 14),
-                          ),
-                          tilePadding: EdgeInsets.zero,
-                          children: [
-                            TextFormField(
-                              controller: _notesController,
-                              decoration: InputDecoration(
-                                labelText: 'Notes',
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(12),
-                                ),
-                              ),
-                              maxLines: 2,
-                            ),
-                            const SizedBox(height: 12),
-                            if (_receiptImage != null)
-                              Stack(
-                                children: [
-                                  ClipRRect(
-                                    borderRadius: BorderRadius.circular(8),
-                                    child: kIsWeb
-                                        ? Image.network(
-                                            _receiptImage!.path,
-                                            height: 100,
-                                            width: double.infinity,
-                                            fit: BoxFit.cover,
-                                          )
-                                        : Image.file(
-                                            File(_receiptImage!.path),
-                                            height: 100,
-                                            width: double.infinity,
-                                            fit: BoxFit.cover,
-                                            cacheWidth: 1024,
-                                            gaplessPlayback: true,
-                                          ),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: color.withValues(alpha: 0.16),
+                                    borderRadius: BorderRadius.circular(10),
                                   ),
-                                  Positioned(
-                                    right: 4,
-                                    top: 4,
-                                    child: GestureDetector(
-                                      onTap: () =>
-                                          setState(() => _receiptImage = null),
-                                      child: const CircleAvatar(
-                                        radius: 12,
-                                        backgroundColor: Colors.black54,
-                                        child: Icon(
-                                          Icons.close,
-                                          size: 16,
-                                          color: Colors.white,
+                                  child: Text(
+                                    cat.icon,
+                                    style: const TextStyle(fontSize: 19),
+                                  ),
+                                ),
+                                const SizedBox(width: 9),
+                                Expanded(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        cat.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 13.5,
+                                          fontWeight: isSelected
+                                              ? FontWeight.w700
+                                              : FontWeight.w600,
+                                          color: const Color(0xFF0F172A),
                                         ),
                                       ),
-                                    ),
-                                  ),
-                                ],
-                              )
-                            else
-                              OutlinedButton.icon(
-                                onPressed: _pickReceipt,
-                                icon: const Icon(Icons.camera_alt),
-                                label: const Text('Attach Receipt'),
-                                style: OutlinedButton.styleFrom(
-                                  minimumSize: const Size(double.infinity, 44),
-                                  shape: RoundedRectangleBorder(
-                                    borderRadius: BorderRadius.circular(12),
+                                      Text(
+                                        hint,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: TextStyle(
+                                          fontSize: 10.5,
+                                          color: Colors.grey[600],
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                          ],
-                        ),
-
-                        const SizedBox(height: 24),
-
-                        // Save Button
-                        FilledButton(
-                          onPressed: _isLoading ? null : _saveExpense,
-                          style: FilledButton.styleFrom(
-                            minimumSize: const Size(double.infinity, 50),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(12),
+                                if (isSelected)
+                                  Icon(
+                                    Icons.check_circle_rounded,
+                                    size: 17,
+                                    color: color,
+                                  ),
+                              ],
                             ),
                           ),
-                          child: _isLoading
-                              ? const SizedBox(
-                                  height: 20,
-                                  width: 20,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                    color: Colors.white,
-                                  ),
-                                )
-                              : Text(
-                                  widget.expense == null
-                                      ? 'Add Expense'
-                                      : 'Save Changes',
-                                  style: const TextStyle(
-                                    fontSize: 16,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
                         ),
-                        const SizedBox(height: 20), // Bottom padding
-                      ],
-                    ),
-                  ),
-                ),
-              ],
-            );
-          },
-        ),
-      ),
-    );
-  }
-
-  Widget _buildCategoryDropdown() {
-    // Combine standard and custom categories for the dropdown items
-    final allCategories = [...ExpenseCategory.categories, ..._customCategories];
-
-    return DropdownButtonFormField<String>(
-      key: ValueKey(_selectedCategory),
-      initialValue: _selectedCategory,
-      isExpanded: true,
-      decoration: InputDecoration(
-        labelText: 'Category',
-        contentPadding: const EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: 12,
-        ),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-      ),
-      items: [
-        ...allCategories.map((c) {
-          // Check if this is a custom category to add delete option
-          final isCustom = _customCategories.contains(c);
-          return DropdownMenuItem(
-            value: c.name,
-            child: Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [
-                Expanded(
-                  child: Row(
-                    children: [
-                      Text(c.icon),
-                      const SizedBox(width: 8),
-                      Flexible(
-                        child: Text(c.name, overflow: TextOverflow.ellipsis),
-                      ),
-                    ],
-                  ),
-                ),
-                if (isCustom)
-                  GestureDetector(
-                    onTap: () {
-                      // Handle delete
-                      // We need to stop propagation if possible, but DropdownMenuItem eats taps usually.
-                      // However, using a child gesture detector might work if we are careful.
-                      // Actually, Flutter Dropdowns can be tricky with interactions inside items.
-                      // A common workaround is to have a separate "Manage" dialog or confirm delete.
-                      // Let's try to intercept here.
-                      _deleteCustomCategory(c);
+                      );
                     },
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 4.0),
-                      child: Icon(
-                        Icons.delete_outline,
-                        size: 20,
-                        color: Colors.red[300],
-                      ),
-                    ),
                   ),
-              ],
-            ),
-          );
-        }),
-        // Add "Custom" option helper if current selection is not in list (e.g. deleted or legacy)
-        if (!allCategories.any((c) => c.name == _selectedCategory) &&
-            _selectedCategory != 'Custom' &&
-            _selectedCategory != 'Other')
-          DropdownMenuItem(
-            value: _selectedCategory,
-            child: Row(
-              children: [
-                const Text('🏷️'),
-                const SizedBox(width: 8),
-                Text(_selectedCategory, overflow: TextOverflow.ellipsis),
-              ],
-            ),
-          ),
-        const DropdownMenuItem(
-          value: 'Custom',
-          child: Row(
-            children: [
-              Icon(Icons.add_circle_outline, size: 16, color: Colors.blue),
-              SizedBox(width: 8),
-              Text(
-                'Create New...',
-                style: TextStyle(
-                  color: Colors.blue,
-                  fontWeight: FontWeight.bold,
                 ),
-              ),
-            ],
-          ),
-        ),
-      ],
-      onChanged: (val) {
-        if (val == 'Custom') {
-          // Reset selection to something valid temporarily or just keep previous
-          // to avoid "Custom" lingering as selected value if dialog cancelled
-          _showCreateCustomCategoryDialog(); // This handles state update on success
-        } else if (val != null) {
-          // Check if the user clicked the delete icon area?
-          // No, onChanged is fired when Item is selected.
-          // If the user tapped the delete icon, we might have triggered _deleteCustomCategory AND onChanged.
-          // We'll handle this by checking if the value still exists in the list.
-          setState(() => _selectedCategory = val);
-        }
-      },
-      selectedItemBuilder: (context) {
-        return [
-          ...allCategories.map((c) {
-            return Row(
-              children: [
-                Text(c.icon),
-                const SizedBox(width: 8),
-                Text(c.name, overflow: TextOverflow.ellipsis),
-              ],
-            );
-          }),
-          if (!allCategories.any((c) => c.name == _selectedCategory) &&
-              _selectedCategory != 'Custom' &&
-              _selectedCategory != 'Other')
-            Row(
-              children: [
-                const Text('🏷️'),
-                const SizedBox(width: 8),
-                Text(_selectedCategory, overflow: TextOverflow.ellipsis),
               ],
             ),
-          const Row(
-            children: [
-              Icon(Icons.add, size: 16),
-              SizedBox(width: 8),
-              Text('Custom...'),
-            ],
           ),
-        ];
+        );
       },
     );
+
+    if (picked != null && picked != _selectedCategory) {
+      setState(() {
+        _categoryManuallySelected = true;
+        _selectedCategory = picked;
+      });
+    }
   }
 
   Future<void> _deleteCustomCategory(ExpenseCategory cat) async {
@@ -695,6 +1298,46 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
     }
   }
 
+  Widget _buildMemberAvatar(String uid, {double radius = 13}) {
+    final primaryColor = Theme.of(context).colorScheme.primary;
+    final name = _memberNames[uid] ?? 'Unknown';
+    final photoUrl = _memberPhotos[uid];
+    final isGuest = uid.startsWith('guest_');
+
+    Widget fallback() => CircleAvatar(
+      radius: radius,
+      backgroundColor: isGuest
+          ? Colors.orange.withValues(alpha: 0.14)
+          : primaryColor.withValues(alpha: 0.12),
+      child: isGuest
+          ? Icon(Icons.person_outline, size: radius + 1, color: Colors.orange)
+          : Text(
+              name.trim().isNotEmpty ? name.trim()[0].toUpperCase() : '?',
+              style: TextStyle(
+                fontSize: radius * 0.85,
+                fontWeight: FontWeight.w700,
+                color: primaryColor,
+              ),
+            ),
+    );
+
+    if (photoUrl != null && photoUrl.isNotEmpty) {
+      return ClipOval(
+        child: SizedBox(
+          width: radius * 2,
+          height: radius * 2,
+          child: SafeWebImage(
+            photoUrl,
+            fit: BoxFit.cover,
+            errorBuilder: (_, _, _) => fallback(),
+          ),
+        ),
+      );
+    }
+
+    return fallback();
+  }
+
   Widget _buildPayerDropdown() {
     if (_isMultiPayer) {
       return _buildMultiPayerSection();
@@ -707,29 +1350,30 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
           : null,
       isExpanded: true,
       decoration: InputDecoration(
-        labelText: 'Who Paid',
+        labelText: 'Paid By',
+        filled: true,
+        fillColor: const Color(0xFFF8FAFF),
         contentPadding: const EdgeInsets.symmetric(
           horizontal: 12,
-          vertical: 12,
+          vertical: 15,
         ),
-        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+        border: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
+        enabledBorder: OutlineInputBorder(
+          borderRadius: BorderRadius.circular(14),
+          borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+        ),
       ),
       items: [
         ..._allParticipantUids.map((uid) {
-          final isGuest = uid.startsWith('guest_');
           return DropdownMenuItem(
             value: uid,
             child: Row(
               children: [
-                if (isGuest)
-                  const Icon(
-                    Icons.person_outline,
-                    size: 16,
-                    color: Colors.orange,
-                  )
-                else
-                  const SizedBox.shrink(),
-                if (isGuest) const SizedBox(width: 4),
+                _buildMemberAvatar(uid, radius: 13),
+                const SizedBox(width: 10),
                 Expanded(
                   child: Text(
                     uid == FirebaseAuth.instance.currentUser?.uid
@@ -746,8 +1390,16 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
           value: 'MULTIPLE',
           child: Row(
             children: [
-              Icon(Icons.people, size: 16),
-              SizedBox(width: 8),
+              CircleAvatar(
+                radius: 13,
+                backgroundColor: Color(0xFFEAEBFF),
+                child: Icon(
+                  Icons.people_rounded,
+                  size: 15,
+                  color: Color(0xFF5A4FF3),
+                ),
+              ),
+              SizedBox(width: 10),
               Text('Multiple People...'),
             ],
           ),
@@ -774,217 +1426,313 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
   }
 
   Widget _buildMultiPayerSection() {
-    return Container(
-      decoration: BoxDecoration(
-        color: Colors.grey[50],
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: Colors.grey[200]!),
-      ),
-      padding: const EdgeInsets.all(16),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+    final primaryColor = Theme.of(context).colorScheme.primary;
+    final totalExpense = double.tryParse(_amountController.text) ?? 0.0;
+    final totalPaid = _payersMap.values.fold<double>(0.0, (s, v) => s + v);
+    final isExactTotal =
+        totalExpense > 0 && (totalPaid - totalExpense).abs() < 0.05;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Expanded(
+              child: Text(
+                'Who Paid?',
+                style: TextStyle(
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF1A1F36),
+                ),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Flexible(
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Text(
-                    'Who Paid?',
-                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  if (totalExpense > 0) ...[
+                    Flexible(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 8,
+                          vertical: 3,
+                        ),
+                        decoration: BoxDecoration(
+                          color: (isExactTotal ? Colors.green : Colors.orange)
+                              .withValues(alpha: 0.12),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: Text(
+                          'Paid: ₹${_formatPercent(totalPaid)}',
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                            color: isExactTotal
+                                ? Colors.green[700]
+                                : Colors.orange[800],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ),
-                  Text(
-                    'Select members and set amounts',
-                    style: TextStyle(color: Colors.grey[600], fontSize: 12),
+                  onPressed: () {
+                    setState(() {
+                      _isMultiPayer = false;
+                      if (_payersMap.isNotEmpty) {
+                        _selectedPayer = _payersMap.keys.first;
+                      } else {
+                        final currentUser =
+                            FirebaseAuth.instance.currentUser?.uid;
+                        if (currentUser != null &&
+                            _allParticipantUids.contains(currentUser)) {
+                          _selectedPayer = currentUser;
+                        } else {
+                          _selectedPayer = _allParticipantUids.isNotEmpty
+                              ? _allParticipantUids.first
+                              : null;
+                        }
+                      }
+                    });
+                  },
+                  child: const Text(
+                    'Single Payer',
+                    style: TextStyle(fontSize: 12.5),
                   ),
+                ),
                 ],
               ),
-              TextButton(
-                onPressed: () {
-                  setState(() {
-                    _isMultiPayer = false;
-                    // Reset to single payer
-                    if (_payersMap.isNotEmpty) {
-                      _selectedPayer = _payersMap.keys.first;
-                    } else {
-                      // Safe default: Current User or first available
-                      final currentUser =
-                          FirebaseAuth.instance.currentUser?.uid;
-                      if (currentUser != null &&
-                          _allParticipantUids.contains(currentUser)) {
-                        _selectedPayer = currentUser;
-                      } else {
-                        _selectedPayer = _allParticipantUids.isNotEmpty
-                            ? _allParticipantUids.first
-                            : null;
-                      }
-                    }
-                  });
-                },
-                child: const Text('Single Payer'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
-          const SizedBox(height: 16),
-          ..._allParticipantUids.map((uid) {
-            final isPaying = _payersMap.containsKey(uid);
-            final isAuto = isPaying && !_manuallyEditedPayers.contains(uid);
-            // Determine if this specific user is the one receiving the remainder (last of the auto candidates)
-            final autoFillCandidates = _payersMap.keys
-                .where((u) => !_manuallyEditedPayers.contains(u))
-                .toList();
-            final isRemainderTarget =
-                isAuto &&
-                autoFillCandidates.isNotEmpty &&
-                autoFillCandidates.last == uid;
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Select members and set amounts (auto-balances to total).',
+          style: TextStyle(color: Colors.grey[600], fontSize: 12),
+        ),
+        const SizedBox(height: 12),
+        ..._allParticipantUids.map((uid) {
+          final isPaying = _payersMap.containsKey(uid);
+          final isAuto = isPaying && !_manuallyEditedPayers.contains(uid);
+          final autoFillCandidates = _payersMap.keys
+              .where((u) => !_manuallyEditedPayers.contains(u))
+              .toList();
+          final isRemainderTarget =
+              isAuto &&
+              autoFillCandidates.isNotEmpty &&
+              autoFillCandidates.last == uid;
 
-            return Container(
-              margin: const EdgeInsets.only(bottom: 12),
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(12),
-                border: Border.all(
-                  color: isPaying
-                      ? Colors.blue.withValues(alpha: 0.5)
-                      : Colors.grey[300]!,
-                  width: isPaying ? 1.5 : 1,
-                ),
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isPaying
+                    ? primaryColor.withValues(alpha: 0.35)
+                    : const Color(0xFFE2E8F0),
               ),
-              child: Row(
-                children: [
-                  Checkbox(
-                    value: isPaying,
-                    activeColor: Colors.blue,
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(4),
-                    ),
-                    onChanged: (val) {
-                      setState(() {
-                        if (val == true) {
-                          _payersMap[uid] = 0;
-                          _distributeRemaining();
-                        } else {
-                          _payersMap.remove(uid);
-                          _manuallyEditedPayers.remove(uid);
-                          _distributeRemaining();
-                        }
-                      });
-                    },
+            ),
+            child: Row(
+              children: [
+                Checkbox(
+                  value: isPaying,
+                  activeColor: primaryColor,
+                  visualDensity: VisualDensity.compact,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
                   ),
-                  Expanded(
-                    child: Text(
-                      uid == FirebaseAuth.instance.currentUser?.uid
-                          ? 'You'
-                          : (_memberNames[uid] ?? 'Unknown'),
-                      style: const TextStyle(fontWeight: FontWeight.w500),
-                      overflow: TextOverflow.ellipsis,
+                  onChanged: (val) {
+                    setState(() {
+                      if (val == true) {
+                        _payersMap[uid] = 0;
+                        _distributeRemaining();
+                      } else {
+                        _payersMap.remove(uid);
+                        _manuallyEditedPayers.remove(uid);
+                        _distributeRemaining();
+                      }
+                    });
+                  },
+                ),
+                _buildMemberAvatar(uid, radius: 13),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    uid == FirebaseAuth.instance.currentUser?.uid
+                        ? 'You'
+                        : (_memberNames[uid] ?? 'Unknown'),
+                    style: TextStyle(
+                      fontWeight: isPaying ? FontWeight.w600 : FontWeight.w400,
+                      color: isPaying
+                          ? const Color(0xFF1A1F36)
+                          : Colors.grey[500],
                     ),
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  if (isPaying) ...[
-                    Container(
-                      width: 140,
-                      height: 48,
-                      decoration: BoxDecoration(
+                ),
+                if (isPaying) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 136,
+                    height: 40,
+                    padding: const EdgeInsets.only(left: 8, right: 4),
+                    decoration: BoxDecoration(
+                      color: isAuto
+                          ? primaryColor.withValues(alpha: 0.06)
+                          : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
                         color: isAuto
-                            ? Colors.blue.withValues(alpha: 0.05)
-                            : Colors.grey[50],
-                        borderRadius: BorderRadius.circular(8),
+                            ? primaryColor.withValues(alpha: 0.25)
+                            : const Color(0xFFE2E8F0),
                       ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TextFormField(
-                              key: ValueKey('payer_$uid'),
-                              controller: _getPayerController(
-                                uid,
-                                _payersMap[uid] ?? 0,
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          '₹',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: isAuto
+                                ? primaryColor
+                                : const Color(0xFF5E667A),
+                          ),
+                        ),
+                        Expanded(
+                          child: TextFormField(
+                            key: ValueKey('payer_$uid'),
+                            controller: _getPayerController(
+                              uid,
+                              _payersMap[uid] ?? 0,
+                            ),
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: isAuto
+                                  ? FontWeight.bold
+                                  : FontWeight.w500,
+                              color: isAuto ? primaryColor : Colors.black,
+                            ),
+                            decoration: const InputDecoration(
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 8,
                               ),
-                              textAlign: TextAlign.right,
+                            ),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                              signed: false,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'^\d*\.?\d{0,2}'),
+                              ),
+                            ],
+                            onChanged: (val) {
+                              double amount = double.tryParse(val) ?? 0;
+                              if (totalExpense > 0) {
+                                final otherHasAuto = _payersMap.keys.any(
+                                  (u) =>
+                                      u != uid &&
+                                      !_manuallyEditedPayers.contains(u),
+                                );
+                                double otherSum = 0;
+                                for (var other in _payersMap.keys) {
+                                  if (other == uid) continue;
+                                  if (!otherHasAuto ||
+                                      _manuallyEditedPayers.contains(other)) {
+                                    otherSum += (_payersMap[other] ?? 0);
+                                  }
+                                }
+                                final maxAllowed = (totalExpense - otherSum)
+                                    .clamp(0.0, totalExpense);
+                                if (amount > maxAllowed) {
+                                  amount = maxAllowed;
+                                  final clampedText = amount.toStringAsFixed(2);
+                                  final ctrl = _payerControllers[uid];
+                                  if (ctrl != null) {
+                                    ctrl.value = TextEditingValue(
+                                      text: clampedText,
+                                      selection: TextSelection.collapsed(
+                                        offset: clampedText.length,
+                                      ),
+                                    );
+                                  }
+                                }
+                              }
+                              setState(() {
+                                _payersMap[uid] = amount;
+                                _manuallyEditedPayers.add(uid);
+                                _distributeRemaining();
+                              });
+                            },
+                          ),
+                        ),
+                        if (isRemainderTarget)
+                          Container(
+                            margin: const EdgeInsets.only(left: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: primaryColor,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: const Text(
+                              'Auto',
                               style: TextStyle(
-                                fontWeight: isAuto
-                                    ? FontWeight.bold
-                                    : FontWeight.normal,
-                                color: isAuto ? Colors.blue[700] : Colors.black,
+                                color: Colors.white,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.bold,
                               ),
-                              decoration: const InputDecoration(
-                                prefixText: ' ₹ ',
-                                border: InputBorder.none,
-                                isDense: true,
-                                contentPadding: EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                  vertical: 14,
-                                ),
+                            ),
+                          )
+                        else if (!isAuto)
+                          GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                _manuallyEditedPayers.remove(uid);
+                                _payersMap[uid] = 0;
+                                _distributeRemaining();
+                              });
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 3),
+                              child: Icon(
+                                Icons.refresh,
+                                size: 15,
+                                color: Colors.grey[500],
                               ),
-                              keyboardType:
-                                  const TextInputType.numberWithOptions(
-                                    decimal: true,
-                                  ),
-                              onChanged: (val) {
-                                // Mark as edited
-                                final amount = double.tryParse(val) ?? 0;
-                                // We don't setState here to avoid rebuilding the whole list constantly?
-                                // No, we need to recalculate remaining.
-                                setState(() {
-                                  _payersMap[uid] = amount;
-                                  _manuallyEditedPayers.add(uid);
-                                  _distributeRemaining();
-                                });
-                              },
                             ),
                           ),
-                          if (isRemainderTarget)
-                            Container(
-                              margin: const EdgeInsets.only(right: 4),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 6,
-                                vertical: 2,
-                              ),
-                              decoration: BoxDecoration(
-                                color: Colors.blue,
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: const Text(
-                                'Auto',
-                                style: TextStyle(
-                                  color: Colors.white,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
-                            )
-                          else if (!isAuto)
-                            // Show X to reset to Auto
-                            GestureDetector(
-                              onTap: () {
-                                setState(() {
-                                  _manuallyEditedPayers.remove(uid);
-                                  _payersMap[uid] = 0; // Will be recalculated
-                                  _distributeRemaining();
-                                });
-                              },
-                              child: Padding(
-                                padding: const EdgeInsets.all(8.0),
-                                child: Icon(
-                                  Icons.refresh,
-                                  size: 16,
-                                  color: Colors.grey[400],
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+                      ],
                     ),
-                    const SizedBox(width: 4),
-                  ],
+                  ),
                 ],
-              ),
-            );
-          }),
-        ],
-      ),
+              ],
+            ),
+          );
+        }),
+      ],
     );
   }
 
@@ -1056,6 +1804,71 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
           }
         }
       });
+    }
+  }
+
+  void _distributeRemainingPercent() {
+    double lockedSum = 0;
+    for (var uid in _allParticipantUids) {
+      if (!_selectedPercentMembers.contains(uid)) {
+        _percentageSplits[uid] = 0;
+        _manuallyEditedPercent.remove(uid);
+        if (_percentControllers[uid] != null &&
+            _percentControllers[uid]!.text != '0') {
+          _percentControllers[uid]!.text = '0';
+        }
+      } else if (_manuallyEditedPercent.contains(uid)) {
+        lockedSum += (_percentageSplits[uid] ?? 0);
+      }
+    }
+
+    final remaining = (100.0 - lockedSum).clamp(0.0, 100.0);
+    final autoCandidates = _selectedPercentMembers
+        .where((uid) => !_manuallyEditedPercent.contains(uid))
+        .toList();
+
+    if (autoCandidates.isNotEmpty) {
+      for (var i = 0; i < autoCandidates.length - 1; i++) {
+        final uid = autoCandidates[i];
+        _percentageSplits[uid] = 0;
+        if (_percentControllers[uid] != null &&
+            _percentControllers[uid]!.text != '0') {
+          _percentControllers[uid]!.text = '0';
+        }
+      }
+      final lastUid = autoCandidates.last;
+      _percentageSplits[lastUid] = remaining;
+      final formatted = _formatPercent(remaining);
+      if (_percentControllers[lastUid] != null &&
+          _percentControllers[lastUid]!.text != formatted) {
+        _percentControllers[lastUid]!.text = formatted;
+      }
+    }
+  }
+
+  void _ensurePercentInitialized() {
+    if (_selectedPercentMembers.isEmpty && _allParticipantUids.isNotEmpty) {
+      final nonZero = _percentageSplits.entries
+          .where((e) => e.value > 0 && _allParticipantUids.contains(e.key))
+          .map((e) => e.key)
+          .toSet();
+      if (nonZero.isNotEmpty) {
+        _selectedPercentMembers = nonZero;
+        _manuallyEditedPercent
+          ..clear()
+          ..addAll(nonZero);
+        for (var uid in nonZero) {
+          _percentControllers[uid]?.text = _formatPercent(
+            _percentageSplits[uid] ?? 0,
+          );
+        }
+      } else {
+        _selectedPercentMembers = _selectedSplitMembers.isNotEmpty
+            ? Set.from(_selectedSplitMembers)
+            : Set.from(_allParticipantUids);
+        _manuallyEditedPercent.clear();
+        _distributeRemainingPercent();
+      }
     }
   }
 
@@ -1146,15 +1959,30 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
   }
 
   Widget _buildEqualSplitSection() {
+    final primaryColor = Theme.of(context).colorScheme.primary;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            const Text(
-              'Split Among',
-              style: TextStyle(fontWeight: FontWeight.bold),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Split Among',
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    fontSize: 15,
+                    color: Color(0xFF1A1F36),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Select who shares this expense equally.',
+                  style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+                ),
+              ],
             ),
             TextButton(
               onPressed: () {
@@ -1173,30 +2001,70 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
             ),
           ],
         ),
+        const SizedBox(height: 10),
         Wrap(
           spacing: 8,
           runSpacing: 8,
           children: _allParticipantUids.map((uid) {
             final isSelected = _selectedSplitMembers.contains(uid);
-            return FilterChip(
-              label: Text(_memberNames[uid] ?? 'Unknown'),
-              selected: isSelected,
-              onSelected: (val) {
-                setState(() {
-                  if (val) {
-                    _selectedSplitMembers.add(uid);
-                  } else {
-                    _selectedSplitMembers.remove(uid);
-                  }
-                });
-              },
-              avatar: CircleAvatar(
-                backgroundColor: isSelected ? Colors.white : Colors.grey[300],
-                child: Text(
-                  (_memberNames[uid]?.trim().isNotEmpty == true)
-                      ? _memberNames[uid]!.trim()[0].toUpperCase()
-                      : '?',
-                  style: const TextStyle(fontSize: 10),
+            final name = _memberNames[uid] ?? 'Unknown';
+            return Material(
+              color: Colors.transparent,
+              child: InkWell(
+                borderRadius: BorderRadius.circular(24),
+                onTap: () {
+                  setState(() {
+                    if (isSelected) {
+                      _selectedSplitMembers.remove(uid);
+                    } else {
+                      _selectedSplitMembers.add(uid);
+                    }
+                  });
+                },
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 160),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 7,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isSelected
+                        ? const Color(0xFFEAEBFF)
+                        : const Color(0xFFF8FAFC),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(
+                      color: isSelected
+                          ? primaryColor.withValues(alpha: 0.45)
+                          : const Color(0xFFE2E8F0),
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      _buildMemberAvatar(uid, radius: 12),
+                      const SizedBox(width: 7),
+                      Text(
+                        name,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: isSelected
+                              ? FontWeight.w600
+                              : FontWeight.w500,
+                          color: isSelected
+                              ? const Color(0xFF1E3A8A)
+                              : const Color(0xFF334155),
+                        ),
+                      ),
+                      if (isSelected) ...[
+                        const SizedBox(width: 6),
+                        Icon(
+                          Icons.check_circle_rounded,
+                          size: 16,
+                          color: primaryColor,
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
             );
@@ -1207,72 +2075,661 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
   }
 
   Widget _buildPercentageSplitSection() {
+    _ensurePercentInitialized();
+    final primaryColor = Theme.of(context).colorScheme.primary;
+    final totalPercent = _selectedPercentMembers.fold<double>(
+      0.0,
+      (sum, uid) => sum + (_percentageSplits[uid] ?? 0),
+    );
+    final isExact100 = (totalPercent - 100.0).abs() < 0.05;
+    final autoCandidates = _selectedPercentMembers
+        .where((u) => !_manuallyEditedPercent.contains(u))
+        .toList();
+
     return Column(
-      children: _allParticipantUids.map((uid) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8.0),
-          child: Row(
-            children: [
-              Expanded(child: Text(_memberNames[uid] ?? 'Unknown')),
-              SizedBox(
-                width: 100,
-                child: TextFormField(
-                  initialValue: (_percentageSplits[uid] ?? 0).toString(),
-                  decoration: const InputDecoration(
-                    suffixText: '%',
-                    contentPadding: EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 8,
-                    ),
-                    border: OutlineInputBorder(),
-                    isDense: true,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Split by %',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: Color(0xFF1A1F36),
+              ),
+            ),
+            Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 8,
+                    vertical: 3,
                   ),
-                  keyboardType: TextInputType.number,
+                  decoration: BoxDecoration(
+                    color: (isExact100 ? Colors.green : Colors.orange)
+                        .withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(
+                    'Total: ${_formatPercent(totalPercent)}%',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontWeight: FontWeight.w700,
+                      color: isExact100
+                          ? Colors.green[700]
+                          : Colors.orange[800],
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      if (_selectedPercentMembers.length ==
+                          _allParticipantUids.length) {
+                        _selectedPercentMembers.clear();
+                        _manuallyEditedPercent.clear();
+                      } else {
+                        _selectedPercentMembers = Set.from(_allParticipantUids);
+                        _manuallyEditedPercent.clear();
+                      }
+                      _distributeRemainingPercent();
+                    });
+                  },
+                  child: Text(
+                    _selectedPercentMembers.length == _allParticipantUids.length
+                        ? 'Clear'
+                        : 'Select All',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Total auto-balances to 100% and cannot exceed 100%.',
+          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+        ),
+        const SizedBox(height: 10),
+        ..._allParticipantUids.map((uid) {
+          final isSelected = _selectedPercentMembers.contains(uid);
+          final isAuto = isSelected && !_manuallyEditedPercent.contains(uid);
+          final isRemainderTarget =
+              isAuto && autoCandidates.isNotEmpty && autoCandidates.last == uid;
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isSelected
+                    ? primaryColor.withValues(alpha: 0.35)
+                    : const Color(0xFFE2E8F0),
+              ),
+            ),
+            child: Row(
+              children: [
+                Checkbox(
+                  value: isSelected,
+                  activeColor: primaryColor,
+                  visualDensity: VisualDensity.compact,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
+                  ),
                   onChanged: (val) {
-                    _percentageSplits[uid] = double.tryParse(val) ?? 0;
+                    setState(() {
+                      if (val == true) {
+                        _selectedPercentMembers.add(uid);
+                      } else {
+                        _selectedPercentMembers.remove(uid);
+                        _manuallyEditedPercent.remove(uid);
+                      }
+                      _distributeRemainingPercent();
+                    });
                   },
                 ),
-              ),
-            ],
-          ),
-        );
-      }).toList(),
+                _buildMemberAvatar(uid, radius: 13),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    uid == FirebaseAuth.instance.currentUser?.uid
+                        ? 'You'
+                        : (_memberNames[uid] ?? 'Unknown'),
+                    style: TextStyle(
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                      color: isSelected
+                          ? const Color(0xFF1A1F36)
+                          : Colors.grey[500],
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (isSelected) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 124,
+                    height: 40,
+                    padding: const EdgeInsets.only(left: 8, right: 4),
+                    decoration: BoxDecoration(
+                      color: isAuto
+                          ? primaryColor.withValues(alpha: 0.06)
+                          : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isAuto
+                            ? primaryColor.withValues(alpha: 0.25)
+                            : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: TextFormField(
+                            key: ValueKey('percent_$uid'),
+                            controller: _getPercentController(
+                              uid,
+                              _percentageSplits[uid] ?? 0,
+                            ),
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: isAuto
+                                  ? FontWeight.bold
+                                  : FontWeight.w500,
+                              color: isAuto ? primaryColor : Colors.black,
+                            ),
+                            decoration: const InputDecoration(
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 8,
+                              ),
+                            ),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                              signed: false,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'^\d*\.?\d{0,2}'),
+                              ),
+                            ],
+                            onChanged: (val) {
+                              double entered = double.tryParse(val) ?? 0;
+                              // Compute max allowed from other locked/selected users
+                              final otherHasAuto = _selectedPercentMembers.any(
+                                (u) =>
+                                    u != uid &&
+                                    !_manuallyEditedPercent.contains(u),
+                              );
+                              double otherSum = 0;
+                              for (var other in _selectedPercentMembers) {
+                                if (other == uid) continue;
+                                if (!otherHasAuto ||
+                                    _manuallyEditedPercent.contains(other)) {
+                                  otherSum += (_percentageSplits[other] ?? 0);
+                                }
+                              }
+                              final maxAllowed = (100.0 - otherSum).clamp(
+                                0.0,
+                                100.0,
+                              );
+                              if (entered > maxAllowed) {
+                                entered = maxAllowed;
+                                final clampedText = _formatPercent(entered);
+                                final ctrl = _percentControllers[uid];
+                                if (ctrl != null) {
+                                  ctrl.value = TextEditingValue(
+                                    text: clampedText,
+                                    selection: TextSelection.collapsed(
+                                      offset: clampedText.length,
+                                    ),
+                                  );
+                                }
+                              }
+                              setState(() {
+                                _percentageSplits[uid] = entered;
+                                _manuallyEditedPercent.add(uid);
+                                _distributeRemainingPercent();
+                              });
+                            },
+                          ),
+                        ),
+                        const Text(
+                          '%',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF5E667A),
+                          ),
+                        ),
+                        if (isRemainderTarget)
+                          Container(
+                            margin: const EdgeInsets.only(left: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: primaryColor,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: const Text(
+                              'Auto',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          )
+                        else if (!isAuto)
+                          GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                _manuallyEditedPercent.remove(uid);
+                                _percentageSplits[uid] = 0;
+                                _distributeRemainingPercent();
+                              });
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 3),
+                              child: Icon(
+                                Icons.refresh,
+                                size: 15,
+                                color: Colors.grey[500],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        }),
+      ],
     );
   }
 
+  void _distributeRemainingExact() {
+    final totalExpense = double.tryParse(_amountController.text) ?? 0.0;
+    double lockedSum = 0;
+    for (var uid in _allParticipantUids) {
+      if (!_selectedExactMembers.contains(uid)) {
+        _exactSplits[uid] = 0;
+        _manuallyEditedExact.remove(uid);
+        if (_exactControllers[uid] != null &&
+            _exactControllers[uid]!.text != '0') {
+          _exactControllers[uid]!.text = '0';
+        }
+      } else if (_manuallyEditedExact.contains(uid)) {
+        lockedSum += (_exactSplits[uid] ?? 0);
+      }
+    }
+
+    final remaining = totalExpense > 0
+        ? (totalExpense - lockedSum).clamp(0.0, totalExpense)
+        : 0.0;
+    final autoCandidates = _selectedExactMembers
+        .where((uid) => !_manuallyEditedExact.contains(uid))
+        .toList();
+
+    if (autoCandidates.isNotEmpty) {
+      for (var i = 0; i < autoCandidates.length - 1; i++) {
+        final uid = autoCandidates[i];
+        _exactSplits[uid] = 0;
+        if (_exactControllers[uid] != null &&
+            _exactControllers[uid]!.text != '0') {
+          _exactControllers[uid]!.text = '0';
+        }
+      }
+      final lastUid = autoCandidates.last;
+      _exactSplits[lastUid] = remaining;
+      final formatted = _formatPercent(remaining);
+      if (_exactControllers[lastUid] != null &&
+          _exactControllers[lastUid]!.text != formatted) {
+        _exactControllers[lastUid]!.text = formatted;
+      }
+    }
+  }
+
+  void _ensureExactInitialized() {
+    if (_selectedExactMembers.isEmpty && _allParticipantUids.isNotEmpty) {
+      final nonZero = _exactSplits.entries
+          .where((e) => e.value > 0 && _allParticipantUids.contains(e.key))
+          .map((e) => e.key)
+          .toSet();
+      if (nonZero.isNotEmpty) {
+        _selectedExactMembers = nonZero;
+        _manuallyEditedExact
+          ..clear()
+          ..addAll(nonZero);
+        for (var uid in nonZero) {
+          _exactControllers[uid]?.text = _formatPercent(_exactSplits[uid] ?? 0);
+        }
+      } else {
+        _selectedExactMembers = _selectedSplitMembers.isNotEmpty
+            ? Set.from(_selectedSplitMembers)
+            : Set.from(_allParticipantUids);
+        _manuallyEditedExact.clear();
+        _distributeRemainingExact();
+      }
+    }
+  }
+
   Widget _buildExactSplitSection() {
+    _ensureExactInitialized();
+    final primaryColor = Theme.of(context).colorScheme.primary;
+    final totalExpense = double.tryParse(_amountController.text) ?? 0.0;
+    final totalExact = _selectedExactMembers.fold<double>(
+      0.0,
+      (sum, uid) => sum + (_exactSplits[uid] ?? 0),
+    );
+    final isExactTotal =
+        totalExpense > 0 && (totalExact - totalExpense).abs() < 0.05;
+    final autoCandidates = _selectedExactMembers
+        .where((u) => !_manuallyEditedExact.contains(u))
+        .toList();
+
     return Column(
-      children: _allParticipantUids.map((uid) {
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 8.0),
-          child: Row(
-            children: [
-              Expanded(child: Text(_memberNames[uid] ?? 'Unknown')),
-              SizedBox(
-                width: 120,
-                child: TextFormField(
-                  initialValue: (_exactSplits[uid] ?? 0).toString(),
-                  decoration: const InputDecoration(
-                    prefixText: '₹ ',
-                    contentPadding: EdgeInsets.symmetric(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text(
+              'Split by Exact',
+              style: TextStyle(
+                fontWeight: FontWeight.w700,
+                fontSize: 15,
+                color: Color(0xFF1A1F36),
+              ),
+            ),
+            Row(
+              children: [
+                if (totalExpense > 0) ...[
+                  Container(
+                    padding: const EdgeInsets.symmetric(
                       horizontal: 8,
-                      vertical: 8,
+                      vertical: 3,
                     ),
-                    border: OutlineInputBorder(),
-                    isDense: true,
+                    decoration: BoxDecoration(
+                      color: (isExactTotal ? Colors.green : Colors.orange)
+                          .withValues(alpha: 0.12),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'Total: ₹${_formatPercent(totalExact)}',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w700,
+                        color: isExactTotal
+                            ? Colors.green[700]
+                            : Colors.orange[800],
+                      ),
+                    ),
                   ),
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
+                  const SizedBox(width: 6),
+                ],
+                TextButton(
+                  style: TextButton.styleFrom(
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    minimumSize: Size.zero,
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                  ),
+                  onPressed: () {
+                    setState(() {
+                      if (_selectedExactMembers.length ==
+                          _allParticipantUids.length) {
+                        _selectedExactMembers.clear();
+                        _manuallyEditedExact.clear();
+                      } else {
+                        _selectedExactMembers = Set.from(_allParticipantUids);
+                        _manuallyEditedExact.clear();
+                      }
+                      _distributeRemainingExact();
+                    });
+                  },
+                  child: Text(
+                    _selectedExactMembers.length == _allParticipantUids.length
+                        ? 'Clear'
+                        : 'Select All',
+                    style: const TextStyle(fontSize: 12.5),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+        const SizedBox(height: 2),
+        Text(
+          'Total auto-balances to ₹${_formatPercent(totalExpense)} and cannot exceed it.',
+          style: TextStyle(fontSize: 12, color: Colors.grey[600]),
+        ),
+        const SizedBox(height: 10),
+        ..._allParticipantUids.map((uid) {
+          final isSelected = _selectedExactMembers.contains(uid);
+          final isAuto = isSelected && !_manuallyEditedExact.contains(uid);
+          final isRemainderTarget =
+              isAuto && autoCandidates.isNotEmpty && autoCandidates.last == uid;
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 6),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: isSelected
+                    ? primaryColor.withValues(alpha: 0.35)
+                    : const Color(0xFFE2E8F0),
+              ),
+            ),
+            child: Row(
+              children: [
+                Checkbox(
+                  value: isSelected,
+                  activeColor: primaryColor,
+                  visualDensity: VisualDensity.compact,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(4),
                   ),
                   onChanged: (val) {
-                    _exactSplits[uid] = double.tryParse(val) ?? 0;
+                    setState(() {
+                      if (val == true) {
+                        _selectedExactMembers.add(uid);
+                      } else {
+                        _selectedExactMembers.remove(uid);
+                        _manuallyEditedExact.remove(uid);
+                      }
+                      _distributeRemainingExact();
+                    });
                   },
                 ),
-              ),
-            ],
-          ),
-        );
-      }).toList(),
+                _buildMemberAvatar(uid, radius: 13),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    uid == FirebaseAuth.instance.currentUser?.uid
+                        ? 'You'
+                        : (_memberNames[uid] ?? 'Unknown'),
+                    style: TextStyle(
+                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
+                      color: isSelected
+                          ? const Color(0xFF1A1F36)
+                          : Colors.grey[500],
+                    ),
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                if (isSelected) ...[
+                  const SizedBox(width: 6),
+                  Container(
+                    width: 136,
+                    height: 40,
+                    padding: const EdgeInsets.only(left: 8, right: 4),
+                    decoration: BoxDecoration(
+                      color: isAuto
+                          ? primaryColor.withValues(alpha: 0.06)
+                          : const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                        color: isAuto
+                            ? primaryColor.withValues(alpha: 0.25)
+                            : const Color(0xFFE2E8F0),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Text(
+                          '₹',
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w600,
+                            color: isAuto
+                                ? primaryColor
+                                : const Color(0xFF5E667A),
+                          ),
+                        ),
+                        Expanded(
+                          child: TextFormField(
+                            key: ValueKey('exact_$uid'),
+                            controller: _getExactController(
+                              uid,
+                              _exactSplits[uid] ?? 0,
+                            ),
+                            textAlign: TextAlign.right,
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: isAuto
+                                  ? FontWeight.bold
+                                  : FontWeight.w500,
+                              color: isAuto ? primaryColor : Colors.black,
+                            ),
+                            decoration: const InputDecoration(
+                              filled: false,
+                              border: InputBorder.none,
+                              enabledBorder: InputBorder.none,
+                              focusedBorder: InputBorder.none,
+                              isDense: true,
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 4,
+                                vertical: 8,
+                              ),
+                            ),
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                              signed: false,
+                            ),
+                            inputFormatters: [
+                              FilteringTextInputFormatter.allow(
+                                RegExp(r'^\d*\.?\d{0,2}'),
+                              ),
+                            ],
+                            onChanged: (val) {
+                              double entered = double.tryParse(val) ?? 0;
+                              if (totalExpense > 0) {
+                                final otherHasAuto = _selectedExactMembers.any(
+                                  (u) =>
+                                      u != uid &&
+                                      !_manuallyEditedExact.contains(u),
+                                );
+                                double otherSum = 0;
+                                for (var other in _selectedExactMembers) {
+                                  if (other == uid) continue;
+                                  if (!otherHasAuto ||
+                                      _manuallyEditedExact.contains(other)) {
+                                    otherSum += (_exactSplits[other] ?? 0);
+                                  }
+                                }
+                                final maxAllowed = (totalExpense - otherSum)
+                                    .clamp(0.0, totalExpense);
+                                if (entered > maxAllowed) {
+                                  entered = maxAllowed;
+                                  final clampedText = _formatPercent(entered);
+                                  final ctrl = _exactControllers[uid];
+                                  if (ctrl != null) {
+                                    ctrl.value = TextEditingValue(
+                                      text: clampedText,
+                                      selection: TextSelection.collapsed(
+                                        offset: clampedText.length,
+                                      ),
+                                    );
+                                  }
+                                }
+                              }
+                              setState(() {
+                                _exactSplits[uid] = entered;
+                                _manuallyEditedExact.add(uid);
+                                _distributeRemainingExact();
+                              });
+                            },
+                          ),
+                        ),
+                        if (isRemainderTarget)
+                          Container(
+                            margin: const EdgeInsets.only(left: 4),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 5,
+                              vertical: 2,
+                            ),
+                            decoration: BoxDecoration(
+                              color: primaryColor,
+                              borderRadius: BorderRadius.circular(5),
+                            ),
+                            child: const Text(
+                              'Auto',
+                              style: TextStyle(
+                                color: Colors.white,
+                                fontSize: 9.5,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          )
+                        else if (!isAuto)
+                          GestureDetector(
+                            onTap: () {
+                              setState(() {
+                                _manuallyEditedExact.remove(uid);
+                                _exactSplits[uid] = 0;
+                                _distributeRemainingExact();
+                              });
+                            },
+                            child: Padding(
+                              padding: const EdgeInsets.only(left: 3),
+                              child: Icon(
+                                Icons.refresh,
+                                size: 15,
+                                color: Colors.grey[500],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        }),
+      ],
     );
   }
 
@@ -1285,85 +2742,6 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
     if (image != null) {
       setState(() => _receiptImage = image);
     }
-  }
-
-  Future<void> _showCreateCustomCategoryDialog() async {
-    final nameController = TextEditingController();
-    final emojiController = TextEditingController(text: '🏷️');
-
-    await showDialog(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('New Category'),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            TextField(
-              controller: nameController,
-              decoration: const InputDecoration(
-                labelText: 'Name',
-                hintText: 'e.g., Gym, Internet',
-              ),
-              textCapitalization: TextCapitalization.sentences,
-              autofocus: true,
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: emojiController,
-              decoration: const InputDecoration(
-                labelText: 'Emoji',
-                helperText: 'Pick an emoji from your keyboard',
-              ),
-              maxLength: 2,
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () async {
-              if (nameController.text.isNotEmpty) {
-                final name = nameController.text.trim();
-                // Use input emoji or default if empty (though controller has default)
-                String emoji = emojiController.text.trim();
-                if (emoji.isEmpty) emoji = '🏷️';
-                // Take first char if multiple? User might paste multiple.
-                // Just keep it as is, usually 1-2 chars.
-
-                try {
-                  // Save to Firestore
-                  final fs = context.read<FirestoreService>();
-                  await fs.addCategoryToRoom(widget.roomId, name, emoji);
-
-                  // Update local state immediately for responsiveness
-                  if (mounted) {
-                    setState(() {
-                      _customCategories.add(
-                        ExpenseCategory.createCustom(name, emoji),
-                      );
-                      _selectedCategory = name;
-                    });
-                  }
-
-                  if (ctx.mounted) Navigator.pop(ctx);
-                } catch (e) {
-                  // Handle error
-                  if (ctx.mounted) {
-                    Navigator.pop(ctx); // Close anyway or show error
-                  }
-                }
-              }
-            },
-            child: const Text('Create'),
-          ),
-        ],
-      ),
-    );
-    nameController.dispose();
-    emojiController.dispose();
   }
 
   Future<void> _saveExpense() async {
@@ -1447,10 +2825,26 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
         });
       }
 
-      if (widget.expense == null) {
-        await firestore.addExpense(
+      final trimmedDesc = _descriptionController.text.trim();
+      final shouldResolveInBackground =
+          widget.expense == null &&
+          !_categoryManuallySelected &&
+          _selectedCategory == 'Other';
+
+      if (shouldResolveInBackground) {
+        final localCat = CategoryPredictor.predictLocal(
+          trimmedDesc,
           roomId: widget.roomId,
-          description: _descriptionController.text.trim(),
+        );
+        if (localCat != 'Other') {
+          _selectedCategory = localCat;
+        }
+      }
+
+      if (widget.expense == null) {
+        final expenseId = await firestore.addExpense(
+          roomId: widget.roomId,
+          description: trimmedDesc,
           amount: amount,
           paidBy: primaryPayer,
           category: _selectedCategory,
@@ -1460,11 +2854,19 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
           receiptUrl: receiptUrl,
           payers: finalPayers,
         );
+
+        if (shouldResolveInBackground && _selectedCategory == 'Other') {
+          _resolveCategoryInBackground(
+            roomId: widget.roomId,
+            expenseId: expenseId,
+            productName: trimmedDesc,
+          );
+        }
       } else {
         await firestore.updateExpense(
           roomId: widget.roomId,
           expenseId: widget.expense!.id,
-          description: _descriptionController.text.trim(),
+          description: trimmedDesc,
           amount: amount,
           paidBy: primaryPayer,
           category: _selectedCategory,
@@ -1476,6 +2878,14 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
         );
       }
 
+      if (_categoryManuallySelected) {
+        CategoryPredictor.learnManualOverride(
+          roomId: widget.roomId,
+          productName: trimmedDesc,
+          category: _selectedCategory,
+        );
+      }
+
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) {
@@ -1484,6 +2894,31 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
           context,
         ).showSnackBar(SnackBar(content: Text('Error: $e')));
       }
+    }
+  }
+
+  /// Resolves DB/AI category in the background without blocking the user,
+  /// then silently updates the newly created expense's category in Firestore.
+  static Future<void> _resolveCategoryInBackground({
+    required String roomId,
+    required String expenseId,
+    required String productName,
+  }) async {
+    try {
+      final predicted = await CategoryPredictor.predictWithAiFallback(
+        productName,
+        roomId: roomId,
+      );
+      if (predicted != 'Other') {
+        await FirebaseFirestore.instance
+            .collection('rooms')
+            .doc(roomId)
+            .collection('expenses')
+            .doc(expenseId)
+            .update({'category': predicted});
+      }
+    } catch (_) {
+      // Fail silently; expense remains saved under 'Other'
     }
   }
 

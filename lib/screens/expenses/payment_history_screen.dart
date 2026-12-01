@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../services/firestore_service.dart';
+import '../../widgets/empty_state_illustration.dart';
 
 class PaymentHistoryScreen extends StatelessWidget {
   final String roomId;
@@ -13,7 +14,7 @@ class PaymentHistoryScreen extends StatelessWidget {
     final firestoreService = FirestoreService();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Payment History'), elevation: 0),
+      appBar: AppBar(title: const Text('Cash / UPI Payments'), elevation: 0),
       body: StreamBuilder<List<Map<String, dynamic>>>(
         stream: firestoreService.paymentsForRoom(roomId),
         builder: (context, snapshot) {
@@ -34,10 +35,9 @@ class PaymentHistoryScreen extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      Icons.payments_outlined,
-                      size: 80,
-                      color: Colors.grey[300],
+                    const EmptyStateIllustration(
+                      kind: EmptyStateKind.expenses,
+                      size: 132,
                     ),
                     const SizedBox(height: 16),
                     Text(

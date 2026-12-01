@@ -195,6 +195,7 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                   // Room Name Input
                   TextFormField(
                     controller: _nameCtrl,
+                    maxLength: 30,
                     decoration: const InputDecoration(
                       labelText: 'Room Name',
                       hintText: 'e.g., Flat 3B, Boys Hostel, My Apartment',
@@ -207,6 +208,9 @@ class _CreateRoomScreenState extends State<CreateRoomScreen> {
                       final trimmed = value.trim();
                       if (trimmed.length < 3) {
                         return 'Room name must be at least 3 characters';
+                      }
+                      if (trimmed.length > 30) {
+                        return 'Room name cannot exceed 30 characters';
                       }
                       final looksLikeInviteLink =
                           trimmed.contains('oneroom.living') ||

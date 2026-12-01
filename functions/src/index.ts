@@ -449,6 +449,81 @@ export const dailyTaskReminders = functions.pubsub
 // BROADCAST NOTIFICATIONS (Admin/Announcements)
 // =============================================
 
+// =============================================
+// SECURITY HELPERS (RATE LIMITING & CORS)
+// =============================================
+
+const ALLOWED_CORS_ORIGINS = new Set<string>([
+  'https://oneroom.living',
+  'https://www.oneroom.living',
+  'https://one-room-2c1a6.web.app',
+  'https://one-room-2c1a6.firebaseapp.com',
+]);
+
+/**
+ * Firestore-backed fixed-window rate limiter.
+ * Returns true if the request is allowed, false if the limit was exceeded.
+ */
+async function checkRateLimit(
+  key: string,
+  maxRequests: number,
+  windowMs: number
+): Promise<boolean> {
+  const safeKey = key.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  const ref = db.collection('rate_limits').doc(safeKey);
+  const now = Date.now();
+
+  return db.runTransaction(async (tx) => {
+    const snap = await tx.get(ref);
+    const data = snap.data();
+
+    if (!snap.exists || !data || typeof data.windowStart !== 'number' || now - data.windowStart >= windowMs) {
+      tx.set(ref, {
+        count: 1,
+        windowStart: now,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+      return true;
+    }
+
+    const currentCount = typeof data.count === 'number' ? data.count : 0;
+    if (currentCount >= maxRequests) {
+      return false;
+    }
+
+    tx.update(ref, {
+      count: currentCount + 1,
+      updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+    return true;
+  });
+}
+
+function getClientIp(req: functions.https.Request): string {
+  const forwarded = req.headers['x-forwarded-for'];
+  if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
+    return forwarded.split(',')[0].trim();
+  }
+  return req.ip || 'unknown';
+}
+
+async function logAdminAction(
+  action: string,
+  actor: string,
+  details: Record<string, unknown>
+): Promise<void> {
+  try {
+    await db.collection('admin_audit_logs').add({
+      action,
+      actor,
+      details,
+      createdAt: admin.firestore.FieldValue.serverTimestamp(),
+    });
+  } catch (err) {
+    console.error('Failed to write admin audit log:', err);
+  }
+}
+
 /**
  * Send a broadcast notification to all users
  * Restricted strictly to authenticated admin users
@@ -460,6 +535,14 @@ export const sendBroadcastNotification = functions.https.onCall(
     }
 
     const callerUid = context.auth.uid;
+    const allowed = await checkRateLimit(`broadcast_user_${callerUid}`, 5, 60 * 60 * 1000);
+    if (!allowed) {
+      throw new functions.https.HttpsError(
+        'resource-exhausted',
+        'Rate limit exceeded. Maximum 5 broadcasts per hour.'
+      );
+    }
+
     const userDoc = await db.collection('users').doc(callerUid).get();
     const userData = userDoc.data();
     const isAdmin = Boolean(userData?.isAdmin || context.auth.token?.admin);
@@ -500,6 +583,10 @@ export const sendBroadcastNotification = functions.https.onCall(
     };
 
     await messaging.send(message);
+    await logAdminAction('sendBroadcastNotification', callerUid, {
+      title,
+      hasImage: Boolean(imageUrl),
+    });
     console.log(`📢 Broadcast sent by ${callerUid}: "${title}"`);
     return { success: true, message: 'Broadcast sent to all users' };
   }
@@ -513,6 +600,14 @@ export const sendRoomNotification = functions.https.onCall(
   async (data: { roomId: string; title: string; body: string }, context) => {
     if (!context.auth) {
       throw new functions.https.HttpsError('unauthenticated', 'User must be authenticated');
+    }
+
+    const allowed = await checkRateLimit(`room_notif_${context.auth.uid}`, 20, 10 * 60 * 1000);
+    if (!allowed) {
+      throw new functions.https.HttpsError(
+        'resource-exhausted',
+        'Rate limit exceeded. Please wait before sending more notifications.'
+      );
     }
 
     const { roomId, title, body } = data;
@@ -543,8 +638,18 @@ export const sendRoomNotification = functions.https.onCall(
  * POST /sendBroadcast with JSON body: { "title": "...", "body": "...", "secret": "your-secret" }
  */
 export const sendBroadcastHttp = functions.https.onRequest(async (req, res) => {
-  // CORS headers
-  res.set('Access-Control-Allow-Origin', '*');
+  // Strict CORS headers (allowlisted origins only)
+  const origin = req.headers.origin;
+  if (origin) {
+    if (ALLOWED_CORS_ORIGINS.has(origin)) {
+      res.set('Access-Control-Allow-Origin', origin);
+      res.set('Vary', 'Origin');
+    } else {
+      res.status(403).send('Origin not allowed');
+      return;
+    }
+  }
+
   if (req.method === 'OPTIONS') {
     res.set('Access-Control-Allow-Methods', 'POST');
     res.set('Access-Control-Allow-Headers', 'Content-Type');
@@ -554,6 +659,14 @@ export const sendBroadcastHttp = functions.https.onRequest(async (req, res) => {
 
   if (req.method !== 'POST') {
     res.status(405).send('Method not allowed');
+    return;
+  }
+
+  // Per-IP rate limiting (5 requests per hour)
+  const clientIp = getClientIp(req);
+  const allowed = await checkRateLimit(`broadcast_http_${clientIp}`, 5, 60 * 60 * 1000);
+  if (!allowed) {
+    res.status(429).json({ error: 'Too many requests. Please try again later.' });
     return;
   }
 
@@ -585,5 +698,6 @@ export const sendBroadcastHttp = functions.https.onRequest(async (req, res) => {
   };
 
   await messaging.send(message);
+  await logAdminAction('sendBroadcastHttp', `ip:${clientIp}`, { title });
   res.status(200).json({ success: true, message: 'Broadcast sent' });
 });

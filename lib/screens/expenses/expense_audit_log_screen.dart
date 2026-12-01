@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../services/firestore_service.dart';
+import '../../widgets/empty_state_illustration.dart';
 
 class ExpenseAuditLogScreen extends StatelessWidget {
   final String roomId;
@@ -13,9 +14,18 @@ class ExpenseAuditLogScreen extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Expense Activity Log'),
+        title: const Text(
+          'Room Activity',
+          style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700),
+        ),
         backgroundColor: Theme.of(context).colorScheme.primary,
         foregroundColor: Colors.white,
+        iconTheme: const IconThemeData(color: Colors.white),
+        titleTextStyle: const TextStyle(
+          color: Colors.white,
+          fontSize: 20,
+          fontWeight: FontWeight.w700,
+        ),
       ),
       body: StreamBuilder<List<Map<String, dynamic>>>(
         stream: firestoreService.getRoomAuditLogStream(roomId),
@@ -35,7 +45,10 @@ class ExpenseAuditLogScreen extends StatelessWidget {
               child: Column(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.history, size: 80, color: Colors.grey[400]),
+                  const EmptyStateIllustration(
+                    kind: EmptyStateKind.history,
+                    size: 132,
+                  ),
                   const SizedBox(height: 16),
                   Text(
                     'No activity yet',

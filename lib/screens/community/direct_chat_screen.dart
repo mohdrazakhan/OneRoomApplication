@@ -1523,7 +1523,9 @@ class _DirectChatScreenState extends State<DirectChatScreen>
                                 ],
                         ),
                         child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: isMe
+                              ? CrossAxisAlignment.end
+                              : CrossAxisAlignment.start,
                           mainAxisSize: MainAxisSize.min,
                           children: [
                             // Quoted Reply Preview
@@ -1759,43 +1761,40 @@ class _DirectChatScreenState extends State<DirectChatScreen>
                                 ),
                               ),
                             if (isPureMedia)
-                              Align(
-                                alignment: Alignment.bottomRight,
-                                child: Container(
-                                  margin: const EdgeInsets.only(top: 4),
-                                  padding: const EdgeInsets.symmetric(
-                                      horizontal: 7, vertical: 2),
-                                  decoration: BoxDecoration(
-                                    color: Colors.black.withValues(alpha: 0.55),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Row(
-                                    mainAxisSize: MainAxisSize.min,
-                                    children: [
-                                      Text(
-                                        DateFormat('hh:mm a')
-                                            .format(msg.timestamp),
-                                        style: const TextStyle(
-                                          fontSize: 10,
-                                          color: Colors.white,
-                                        ),
+                              Container(
+                                margin: const EdgeInsets.only(top: 4),
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 7, vertical: 2),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.55),
+                                  borderRadius: BorderRadius.circular(10),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      DateFormat('hh:mm a')
+                                          .format(msg.timestamp),
+                                      style: const TextStyle(
+                                        fontSize: 10,
+                                        color: Colors.white,
                                       ),
-                                      if (isMe) ...[
-                                        const SizedBox(width: 4),
-                                        Icon(
-                                          msg.isPending
-                                              ? Icons.access_time_rounded
-                                              : (msg.isRead || msg.isDelivered)
-                                                  ? Icons.done_all_rounded
-                                                  : Icons.done_rounded,
-                                          size: 14,
-                                          color: msg.isRead
-                                              ? const Color(0xFF38BDF8)
-                                              : Colors.white,
-                                        ),
-                                      ],
+                                    ),
+                                    if (isMe) ...[
+                                      const SizedBox(width: 4),
+                                      Icon(
+                                        msg.isPending
+                                            ? Icons.access_time_rounded
+                                            : (msg.isRead || msg.isDelivered)
+                                                ? Icons.done_all_rounded
+                                                : Icons.done_rounded,
+                                        size: 14,
+                                        color: msg.isRead
+                                            ? const Color(0xFF38BDF8)
+                                            : Colors.white,
+                                      ),
                                     ],
-                                  ),
+                                  ],
                                 ),
                               ),
                           ],

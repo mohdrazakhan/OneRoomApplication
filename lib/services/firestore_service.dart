@@ -13,6 +13,7 @@ import 'package:image_picker/image_picker.dart'; // For XFile
 import '../models/expense.dart';
 import '../models/personal_expense.dart';
 import '../models/room_notification.dart';
+import '../utils/image_compressor.dart';
 import '../models/task.dart';
 import '../models/udhar_transaction.dart';
 import '../models/fixed_bill.dart';
@@ -313,8 +314,8 @@ class FirestoreService {
         'udhar_images/$uid/$fileName',
       );
 
-      final bytes = await imageFile.readAsBytes();
-      await ref.putData(bytes);
+      final bytes = await ImageCompressor.compressXFileToMax2Mb(imageFile);
+      await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
       return await ref.getDownloadURL();
     } catch (e) {
       print('Error uploading udhar person image: $e');
@@ -330,8 +331,8 @@ class FirestoreService {
         'udhar_images/$uid/$fileName',
       );
 
-      final bytes = await imageFile.readAsBytes();
-      await ref.putData(bytes);
+      final bytes = await ImageCompressor.compressXFileToMax2Mb(imageFile);
+      await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
       return await ref.getDownloadURL();
     } catch (e) {
       print('Error uploading udhar receipt image: $e');
@@ -738,15 +739,17 @@ class FirestoreService {
       }
 
       // Add Audit Log
+      final paidByName = await _resolveAuditPayerName(paidBy);
       unawaited(
         _rooms.doc(roomId).collection('auditLog').add({
           'action': 'created',
           'performedBy': currentUserId,
           'timestamp': FieldValue.serverTimestamp(),
+          'clientTimestamp': Timestamp.now(),
           'expenseDescription': description,
           'changes': {
             'amount': amount.toStringAsFixed(2),
-            'paid by': paidBy,
+            'paid by': paidByName,
             'category': category,
           },
         }).then<void>((_) {}).catchError((_) {}),
@@ -822,7 +825,9 @@ class FirestoreService {
         if (amount != null) {
           changesForLog['amount'] = amount.toStringAsFixed(2);
         }
-        if (paidBy != null) changesForLog['paid by'] = paidBy;
+        if (paidBy != null) {
+          changesForLog['paid by'] = await _resolveAuditPayerName(paidBy);
+        }
         if (category != null) changesForLog['category'] = category;
         if (description != null) changesForLog['description'] = description;
 
@@ -831,6 +836,7 @@ class FirestoreService {
             'action': 'updated',
             'performedBy': currentUserId,
             'timestamp': FieldValue.serverTimestamp(),
+            'clientTimestamp': Timestamp.now(),
             'expenseDescription': description ?? 'Expense',
             'changes': changesForLog,
           }).then<void>((_) {}).catchError((_) {}),
@@ -911,43 +917,51 @@ class FirestoreService {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
 
-      // Resolve a nice display for paidBy if possible
-      String? paidByDisplay;
-      if (paidByUid != null && paidByUid.isNotEmpty) {
-        try {
-          final userSnap = await _users.doc(paidByUid).get();
-          if (userSnap.exists) {
-            final u = userSnap.data() as Map<String, dynamic>;
-            paidByDisplay = (u['displayName'] ?? u['name']) as String?;
-            paidByDisplay ??= (u['email'] is String)
-                ? (u['email'] as String).split('@')[0]
-                : null;
-          }
-        } catch (_) {}
-      }
+      // Resolve a nice display for paidBy if possible (offline-safe)
+      final paidByDisplay = (paidByUid != null && paidByUid.isNotEmpty)
+          ? await _resolveAuditPayerName(paidByUid)
+          : null;
 
       final changes = <String, String>{};
       if (amount != null) {
         changes['amount'] = amount.toStringAsFixed(2);
       }
-      if (paidByUid != null) {
-        changes['paid by'] = paidByDisplay ?? paidByUid;
+      if (paidByDisplay != null) {
+        changes['paid by'] = paidByDisplay;
       }
       if (createdOnFormatted != null) {
         changes['created on'] = createdOnFormatted;
       }
 
-      await _rooms.doc(roomId).collection('auditLog').add({
-        'action': 'deleted',
-        'performedBy': uid,
-        'timestamp': FieldValue.serverTimestamp(),
-        'expenseDescription': description,
-        if (changes.isNotEmpty) 'changes': changes,
-        // No changes map on delete
-      });
+      unawaited(
+        _rooms.doc(roomId).collection('auditLog').add({
+          'action': 'deleted',
+          'performedBy': uid,
+          'timestamp': FieldValue.serverTimestamp(),
+          'clientTimestamp': Timestamp.now(),
+          'expenseDescription': description,
+          if (changes.isNotEmpty) 'changes': changes,
+        }).then<void>((_) {}).catchError((_) {}),
+      );
     } catch (_) {
       // Ignore audit failures so delete still succeeds
     }
+  }
+
+  Future<String> _resolveAuditPayerName(String paidByUid) async {
+    if (paidByUid.isEmpty) return 'Unknown';
+    try {
+      final userSnap = await _getDocCacheFallback(_users.doc(paidByUid));
+      if (userSnap.exists) {
+        final u = userSnap.data() as Map<String, dynamic>;
+        final name = (u['displayName'] ?? u['name']) as String?;
+        if (name != null && name.trim().isNotEmpty) return name.trim();
+        if (u['email'] is String && (u['email'] as String).isNotEmpty) {
+          return (u['email'] as String).split('@')[0];
+        }
+      }
+    } catch (_) {}
+    return paidByUid;
   }
 
   /// Get one expense (one-time)
@@ -1068,10 +1082,14 @@ class FirestoreService {
       );
 
       if (receiptFile is XFile) {
-        final bytes = await receiptFile.readAsBytes();
-        await ref.putData(bytes);
+        final bytes = await ImageCompressor.compressXFileToMax2Mb(receiptFile);
+        await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
       } else if (receiptFile is Uint8List) {
-        await ref.putData(receiptFile);
+        final bytes = await ImageCompressor.compressBytesToMax2Mb(receiptFile);
+        await ref.putData(
+          bytes,
+          SettableMetadata(contentType: 'image/jpeg'),
+        );
       } else {
         throw Exception('Unsupported file type: ${receiptFile.runtimeType}');
       }
@@ -1258,7 +1276,9 @@ class FirestoreService {
               'action': data['action'] ?? 'unknown',
               'performedBy': data['performedBy'] ?? '',
               'timestamp':
-                  (data['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now(),
+                  (data['timestamp'] as Timestamp?)?.toDate() ??
+                  (data['clientTimestamp'] as Timestamp?)?.toDate() ??
+                  DateTime.now(),
               'expenseDescription': data['expenseDescription'],
               'changes': data['changes'] as Map<String, dynamic>?,
             };
@@ -1295,59 +1315,65 @@ class FirestoreService {
       }),
     );
 
-    // Add Audit Log (non-blocking offline)
+    // Add Audit Log & Notify all room members (except creator)
     unawaited(() async {
       try {
-        final payerProfile = await getUserProfile(payerId);
-        final receiverProfile = await getUserProfile(receiverId);
-        final payerName = payerProfile?['displayName'] ?? 'Unknown';
-        final receiverName = receiverProfile?['displayName'] ?? 'Unknown';
+        final payerName = await _resolveAuditPayerName(payerId);
+        final receiverName = await _resolveAuditPayerName(receiverId);
+        final actorName = createdBy == payerId
+            ? payerName
+            : (createdBy == receiverId
+                  ? receiverName
+                  : await _resolveAuditPayerName(createdBy));
 
         await _awaitOfflineFirst(
           _rooms.doc(roomId).collection('auditLog').add({
-            'action':
-                'created', // Using generic 'created' or 'payment' if supported
+            'action': 'created',
             'performedBy': createdBy,
             'timestamp': FieldValue.serverTimestamp(),
+            'clientTimestamp': Timestamp.now(),
             'expenseDescription': 'Payment: $payerName → $receiverName',
-            'changes': {'amount': '$amount'},
+            'changes': {'amount': amount.toStringAsFixed(2)},
           }),
         );
-      } catch (_) {
-        // Ignore audit failure
-      }
-    }());
 
-    // Send Notification (non-blocking offline)
-    unawaited(() async {
-      try {
-        if (createdBy == payerId) {
-          final payerProfile = await getUserProfile(payerId);
-          final payerName = payerProfile?['displayName'] ?? 'Member';
-          await createNotification(
-            roomId: roomId,
-            userId: receiverId,
-            type: NotificationType.paymentRecorded,
-            title: 'Payment Received',
-            message: '$payerName recorded a payment of $amount to you.',
-            actorId: payerId,
-            actorName: payerName,
-          );
-        } else if (createdBy == receiverId) {
-          final receiverProfile = await getUserProfile(receiverId);
-          final receiverName = receiverProfile?['displayName'] ?? 'Member';
-          await createNotification(
-            roomId: roomId,
-            userId: payerId,
-            type: NotificationType.paymentRecorded,
-            title: 'Payment Recorded',
-            message: '$receiverName recorded a payment of $amount from you.',
-            actorId: receiverId,
-            actorName: receiverName,
-          );
+        final roomDoc = await _getDocCacheFallback(_rooms.doc(roomId));
+        if (roomDoc.exists) {
+          final roomData = roomDoc.data() as Map<String, dynamic>;
+          final members = List<String>.from(roomData['members'] ?? []);
+          final amtStr = amount.toStringAsFixed(2);
+
+          for (final memberId in members) {
+            if (memberId == createdBy) continue;
+
+            final String title;
+            final String message;
+            if (memberId == receiverId) {
+              title = 'Payment Received';
+              message = '$payerName recorded a payment of ₹$amtStr to you.';
+            } else if (memberId == payerId) {
+              title = 'Payment Recorded';
+              message = '$receiverName recorded a payment of ₹$amtStr from you.';
+            } else {
+              title = 'Payment Recorded';
+              message = '$payerName paid ₹$amtStr to $receiverName.';
+            }
+
+            unawaited(
+              createNotification(
+                roomId: roomId,
+                userId: memberId,
+                type: NotificationType.paymentRecorded,
+                title: title,
+                message: message,
+                actorId: createdBy,
+                actorName: actorName,
+              ).catchError((_) {}),
+            );
+          }
         }
       } catch (e) {
-        print('Failed to send payment notification: $e');
+        print('Failed to send payment notification/audit: $e');
       }
     }());
   }

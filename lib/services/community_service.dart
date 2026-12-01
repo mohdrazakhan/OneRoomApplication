@@ -13,6 +13,7 @@ import '../models/community_message.dart';
 import '../models/market_item.dart';
 import '../models/friend_request.dart';
 import '../models/direct_message.dart';
+import '../utils/image_compressor.dart';
 import '../models/direct_chat_thread.dart';
 import '../models/community_role.dart';
 import '../models/community_block.dart';
@@ -347,8 +348,9 @@ class CommunityService {
   }) async {
     try {
       final ref = _storage.ref().child('users').child(uid).child('community_avatar.jpg');
-      final uploadTask = await ref.putFile(
-        imageFile,
+      final bytes = await ImageCompressor.compressFileToMax2Mb(imageFile);
+      final uploadTask = await ref.putData(
+        bytes,
         SettableMetadata(contentType: 'image/jpeg'),
       );
       final downloadUrl = await uploadTask.ref.getDownloadURL();
@@ -569,8 +571,9 @@ class CommunityService {
       List.generate(files.length, (i) async {
         final filename = 'market_$baseTs${i}_$sellerUid.jpg';
         final ref = _storage.ref().child('community_market').child(filename);
-        final uploadTask = await ref.putFile(
-          files[i],
+        final bytes = await ImageCompressor.compressFileToMax2Mb(files[i]);
+        final uploadTask = await ref.putData(
+          bytes,
           SettableMetadata(contentType: 'image/jpeg'),
         );
         return uploadTask.ref.getDownloadURL();
@@ -1266,10 +1269,13 @@ class CommunityService {
         .child('community_direct_chats')
         .child(chatId)
         .child(fileName);
-    final task = ref.putFile(
-      file,
-      SettableMetadata(contentType: contentType),
-    );
+    final UploadTask task;
+    if (mediaType == 'image') {
+      final bytes = await ImageCompressor.compressFileToMax2Mb(file);
+      task = ref.putData(bytes, SettableMetadata(contentType: contentType));
+    } else {
+      task = ref.putFile(file, SettableMetadata(contentType: contentType));
+    }
     if (onProgress != null) {
       task.snapshotEvents.listen((snap) {
         if (snap.totalBytes > 0) {

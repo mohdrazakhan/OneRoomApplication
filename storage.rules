@@ -26,48 +26,48 @@ service firebase.storage {
     match /udhar_images/{userId}/{allFiles=**} {
       allow read: if isSignedIn() && request.auth.uid == userId;
       allow write: if isSignedIn() && request.auth.uid == userId
-                   && (request.resource == null || request.resource.size < 15 * 1024 * 1024);
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/octet-stream')));
     }
 
     // Trip cover / personal images
     match /trip_images/{userId}/{allFiles=**} {
       allow read: if isSignedIn();
       allow write: if isSignedIn() && request.auth.uid == userId
-                   && (request.resource == null || request.resource.size < 15 * 1024 * 1024);
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/octet-stream')));
     }
     
     // Room photos and assets (only room members can read and write)
     match /rooms/{roomId}/{allFiles=**} {
       allow read: if isMemberOfRoom(roomId);
       allow write: if isMemberOfRoom(roomId)
-                   && (request.resource == null || request.resource.size < 50 * 1024 * 1024);
+                   && (request.resource == null || (request.resource.size < 50 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*') || request.resource.contentType == 'application/octet-stream')));
     }
 
     // Room shared media (trip photos, videos, etc.)
     match /room_media/{roomId}/{allFiles=**} {
       allow read: if isMemberOfRoom(roomId);
       allow write: if isMemberOfRoom(roomId)
-                   && (request.resource == null || request.resource.size < 50 * 1024 * 1024);
+                   && (request.resource == null || (request.resource.size < 50 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*') || request.resource.contentType == 'application/octet-stream')));
     }
     
     // Expense bill images
     match /expenses/{roomId}/{allFiles=**} {
       allow read: if isMemberOfRoom(roomId);
       allow write: if isMemberOfRoom(roomId)
-                   && (request.resource == null || request.resource.size < 15 * 1024 * 1024);
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf' || request.resource.contentType == 'application/octet-stream')));
     }
 
     // Receipts subpath
     match /receipts/{roomId}/{allFiles=**} {
       allow read: if isMemberOfRoom(roomId);
       allow write: if isMemberOfRoom(roomId)
-                   && (request.resource == null || request.resource.size < 15 * 1024 * 1024);
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf' || request.resource.contentType == 'application/octet-stream')));
     }
 
     // Bug report attachments (only the reporter can read and upload their own reports)
     match /bug_reports/{userId}/{allFiles=**} {
       allow read, write: if isSignedIn() && request.auth.uid == userId
-                         && (request.resource == null || request.resource.size < 30 * 1024 * 1024);
+                         && (request.resource == null || (request.resource.size < 30 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*') || request.resource.contentType == 'application/octet-stream')));
     }
 
     // Community direct chat media (images & videos between chat members)

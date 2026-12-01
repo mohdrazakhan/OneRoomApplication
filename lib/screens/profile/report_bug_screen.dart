@@ -6,6 +6,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../utils/image_compressor.dart';
 
 class ReportBugScreen extends StatefulWidget {
   const ReportBugScreen({super.key});
@@ -167,7 +168,12 @@ class _ReportBugScreenState extends State<ReportBugScreen> {
           'bug_reports/${uid ?? 'anonymous'}/$timestamp/$fileName',
         );
 
-        final bytes = await file.readAsBytes();
+        final isVideo =
+            (file.mimeType?.startsWith('video/') ?? false) ||
+            fileName.toLowerCase().endsWith('.mp4');
+        final bytes = isVideo
+            ? await file.readAsBytes()
+            : await ImageCompressor.compressXFileToMax2Mb(file);
         final metadata = SettableMetadata(
           contentType:
               file.mimeType ??

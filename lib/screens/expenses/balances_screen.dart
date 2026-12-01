@@ -5,6 +5,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import '../../models/expense.dart';
 import '../../models/payment.dart';
 import '../../services/firestore_service.dart';
+import '../../widgets/empty_state_illustration.dart';
 import 'record_payment_screen.dart';
 
 class BalancesScreen extends StatelessWidget {
@@ -66,10 +67,9 @@ class BalancesScreen extends StatelessWidget {
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
-                      Icon(
-                        Icons.account_balance_wallet,
-                        size: 64,
-                        color: Colors.grey[400],
+                      const EmptyStateIllustration(
+                        kind: EmptyStateKind.expenses,
+                        size: 132,
                       ),
                       const SizedBox(height: 16),
                       Text(

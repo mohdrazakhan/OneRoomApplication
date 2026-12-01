@@ -9,6 +9,7 @@ import 'package:image_picker/image_picker.dart'; // For XFile
 import '../models/chat_message.dart';
 import '../models/room_notification.dart';
 import 'notification_helper.dart';
+import '../utils/image_compressor.dart';
 import 'firestore_service.dart';
 import 'local_cache_service.dart';
 
@@ -129,7 +130,9 @@ class ChatService {
     final id = _db.collection('_ids').doc().id;
     final ref = _storage.ref().child('rooms/$roomId/chat/$id.$ext');
 
-    final bytes = await file.readAsBytes();
+    final bytes = contentType.startsWith('image/')
+        ? await ImageCompressor.compressXFileToMax2Mb(file)
+        : await file.readAsBytes();
     final task = await ref.putData(
       bytes,
       SettableMetadata(contentType: contentType),
