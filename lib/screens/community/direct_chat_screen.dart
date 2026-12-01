@@ -458,7 +458,12 @@ class _DirectChatScreenState extends State<DirectChatScreen>
     try {
       XFile? picked;
       if (mediaType == 'image') {
-        picked = await _picker.pickImage(source: source, imageQuality: 85);
+        picked = await _picker.pickImage(
+          source: source,
+          maxWidth: 1280,
+          maxHeight: 1280,
+          imageQuality: 78,
+        );
       } else {
         picked = await _picker.pickVideo(
           source: source,

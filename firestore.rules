@@ -233,19 +233,8 @@ service cloud.firestore {
         allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
         allow create: if isMemberOfRoom(roomId);
         
-        // Only the payer, expense creator, room creator, or a member updating only their own settledWith status can edit an expense
-        allow update: if isMemberOfRoom(roomId) && (
-          request.auth.uid == resource.data.paidBy ||
-          request.auth.uid == resource.data.createdBy ||
-          isCreatorOfRoom(roomId) ||
-          (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['settledWith']) &&
-           request.resource.data.settledWith is map &&
-           request.resource.data.settledWith.diff(
-             resource.data.get('settledWith', {}) is map ? resource.data.get('settledWith', {}) : {}
-           ).affectedKeys().hasOnly([request.auth.uid]) &&
-           (!(request.auth.uid in request.resource.data.settledWith) ||
-            request.resource.data.settledWith[request.auth.uid] is bool))
-        );
+        // Any room member can update expenses in their room (collaborative editing, logged in auditLog)
+        allow update: if isMemberOfRoom(roomId);
 
         // Panel admins, payer, expense creator, or room creator can delete an expense
         allow delete: if isPanelAdmin() || (isMemberOfRoom(roomId) && (

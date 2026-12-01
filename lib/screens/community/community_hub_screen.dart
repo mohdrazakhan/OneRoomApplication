@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -75,6 +76,54 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
   ModApplication? _myModApplication;
   Map<String, String> _liveStaffRoles = {};
   bool _staffRolesLoaded = false;
+  final Map<String, String?> _liveAvatars = {};
+  final Set<String> _avatarFetchAttempted = {};
+
+  String? _resolveLiveAvatar(
+    String uid, {
+    String? fallback,
+    bool isGhost = false,
+  }) {
+    if (isGhost || uid.isEmpty) return fallback;
+    if (_liveAvatars.containsKey(uid)) {
+      final live = _liveAvatars[uid];
+      if (live != null && live.isNotEmpty) return live;
+      return fallback;
+    }
+    if (!_avatarFetchAttempted.contains(uid)) {
+      _avatarFetchAttempted.add(uid);
+      unawaited(() async {
+        try {
+          String? liveUrl;
+          final commSnap = await FirebaseFirestore.instance
+              .collection('community_profiles')
+              .doc(uid)
+              .get();
+          if (commSnap.exists) {
+            liveUrl = commSnap.data()?['avatarUrl'] as String?;
+          }
+          if (liveUrl == null || liveUrl.isEmpty) {
+            final userSnap = await FirebaseFirestore.instance
+                .collection('users')
+                .doc(uid)
+                .get();
+            if (userSnap.exists) {
+              liveUrl = (userSnap.data()?['photoUrl'] ??
+                  userSnap.data()?['photoURL']) as String?;
+            }
+          }
+          if (mounted) {
+            setState(() {
+              _liveAvatars[uid] = liveUrl;
+            });
+          }
+        } catch (_) {
+          // Keep fallback on error
+        }
+      }());
+    }
+    return fallback;
+  }
 
   String _resolveLiveRole(String uid, {String fallback = 'user'}) {
     if (fallback.toLowerCase().trim() == 'creator') return 'creator';
@@ -757,7 +806,9 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                         final picker = ImagePicker();
                         final picked = await picker.pickImage(
                           source: ImageSource.gallery,
-                          imageQuality: 85,
+                          maxWidth: 1024,
+                          maxHeight: 1024,
+                          imageQuality: 80,
                         );
                         if (picked != null) {
                           final file = File(picked.path);
@@ -903,8 +954,12 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                 final messenger = ScaffoldMessenger.of(context);
                 Navigator.pop(ctx);
                 final picker = ImagePicker();
-                final picked =
-                    await picker.pickImage(source: ImageSource.gallery);
+                final picked = await picker.pickImage(
+                  source: ImageSource.gallery,
+                  maxWidth: 1024,
+                  maxHeight: 1024,
+                  imageQuality: 80,
+                );
                 if (picked != null) {
                   final file = File(picked.path);
                   final url = await _communityService.uploadLoungeAvatar(
@@ -5785,13 +5840,21 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                       uid: msg.senderUid,
                                       name: msg.senderName,
                                       gender: msg.senderGender,
-                                      avatar: msg.senderAvatar,
+                                      avatar: _resolveLiveAvatar(
+                                        msg.senderUid,
+                                        fallback: msg.senderAvatar,
+                                        isGhost: msg.isGhost,
+                                      ),
                                       targetRole: _resolveLiveRole(
                                           msg.senderUid,
                                           fallback: msg.senderRole),
                                     ),
                             child: _buildCommunityAvatar(
-                              avatarUrl: msg.senderAvatar,
+                              avatarUrl: _resolveLiveAvatar(
+                                msg.senderUid,
+                                fallback: msg.senderAvatar,
+                                isGhost: msg.isGhost,
+                              ),
                               displayName: msg.senderName,
                               radius: 17,
                               backgroundColor: _surfaceVariant,
@@ -6005,7 +6068,11 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                                       uid: msg.senderUid,
                                       name: msg.senderName,
                                       gender: msg.senderGender,
-                                      avatar: msg.senderAvatar,
+                                      avatar: _resolveLiveAvatar(
+                                        msg.senderUid,
+                                        fallback: msg.senderAvatar,
+                                        isGhost: msg.isGhost,
+                                      ),
                                       targetRole: _resolveLiveRole(
                                           msg.senderUid,
                                           fallback: msg.senderRole),

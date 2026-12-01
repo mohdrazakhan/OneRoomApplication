@@ -598,6 +598,9 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     try {
       final XFile? image = await _imagePicker.pickImage(
         source: ImageSource.gallery,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 80,
       );
 
       if (image == null || !mounted) return;

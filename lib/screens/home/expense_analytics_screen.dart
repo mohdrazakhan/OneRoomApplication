@@ -1,4 +1,5 @@
 // ignore_for_file: avoid_print
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:intl/intl.dart';
@@ -36,6 +37,7 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
   DateTime? _selectedMonth; // null = All Time
   List<DateTime> _availableMonths = [];
   List<Expense> _allExpenses = [];
+  StreamSubscription<List<Expense>>? _expensesSub;
 
   final List<Color> _chartColors = const [
     Color(0xFF6366F1), // Indigo
@@ -54,29 +56,45 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
     _loadData();
   }
 
+  @override
+  void dispose() {
+    _expensesSub?.cancel();
+    super.dispose();
+  }
+
   Future<void> _loadData() async {
     try {
       final profiles = await _firestoreService.getUsersProfiles(
         widget.room.members,
       );
-      final expenses = await _firestoreService
-          .getExpenses(widget.room.id)
-          .first;
+      if (!mounted) return;
+      setState(() {
+        _memberProfiles = profiles;
+      });
 
-      final Set<DateTime> months = {};
-      for (var e in expenses) {
-        months.add(DateTime(e.createdAt.year, e.createdAt.month));
-      }
-      final sortedMonths = months.toList()..sort((a, b) => b.compareTo(a));
+      await _expensesSub?.cancel();
+      _expensesSub = _firestoreService.getExpenses(widget.room.id).listen(
+        (expenses) {
+          if (!mounted) return;
+          final Set<DateTime> months = {};
+          for (var e in expenses) {
+            months.add(DateTime(e.createdAt.year, e.createdAt.month));
+          }
+          final sortedMonths = months.toList()..sort((a, b) => b.compareTo(a));
 
-      if (mounted) {
-        setState(() {
-          _memberProfiles = profiles;
-          _allExpenses = expenses;
-          _availableMonths = sortedMonths;
-        });
-        _calculateStats();
-      }
+          setState(() {
+            _allExpenses = expenses;
+            _availableMonths = sortedMonths;
+          });
+          _calculateStats();
+        },
+        onError: (e) {
+          print('❌ Error streaming analytics data: $e');
+          if (mounted) {
+            setState(() => _isLoading = false);
+          }
+        },
+      );
     } catch (e) {
       print('❌ Error loading analytics data: $e');
       if (mounted) {

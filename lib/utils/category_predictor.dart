@@ -978,11 +978,43 @@ class CategoryPredictor {
     }
   }
 
-  static Future<String> _resolveFromDbOrAi(
+  /// Checks local cache/keywords + room override DB + global `product_categories` DB.
+  /// Never calls AI.
+  static Future<String> predictFromLocalOrDatabase(
+    String productName, {
+    String? roomId,
+  }) async {
+    final normalized = _normalize(productName);
+    if (normalized.length < 2) return 'Other';
+
+    final local = predictLocal(normalized, roomId: roomId);
+    if (local != 'Other') return local;
+
+    final cached = _sessionAiCache[normalized];
+    if (cached != null) return cached;
+
+    return _lookupDatabaseOnly(normalized, roomId: roomId);
+  }
+
+  /// Calls Gemini AI directly for one-time room backfill (caller enforces the 100-call cap).
+  /// Saves any non-'Other' result to local + global `product_categories` DB.
+  static Future<String> classifyWithAiForBackfill(String productName) async {
+    final normalized = _normalize(productName);
+    if (normalized.length < 2 ||
+        normalized.length > 40 ||
+        !RegExp(r'[a-zA-Z\u0900-\u097F]{2,}').hasMatch(normalized)) {
+      return 'Other';
+    }
+    if (FirebaseAuth.instance.currentUser == null) return 'Other';
+    final cached = _sessionAiCache[normalized];
+    if (cached != null) return cached;
+    return _callAiModel(normalized);
+  }
+
+  static Future<String> _lookupDatabaseOnly(
     String normalized, {
     String? roomId,
   }) async {
-    // 3. Room manual override in Firestore (shared across all members of this room)
     if (roomId != null) {
       final roomCat = await _fetchRoomOverrideFromDb(roomId, normalized);
       if (roomCat != null) {
@@ -996,7 +1028,6 @@ class CategoryPredictor {
       }
     }
 
-    // 4. Global AI database in Firestore (shared across all users & rooms)
     final dbCategory = await _fetchFromGlobalDatabase(normalized);
     if (dbCategory != null) {
       _sessionAiCache[normalized] = dbCategory;
@@ -1004,11 +1035,24 @@ class CategoryPredictor {
       return dbCategory;
     }
 
+    return 'Other';
+  }
+
+  static Future<String> _resolveFromDbOrAi(
+    String normalized, {
+    String? roomId,
+  }) async {
+    final dbHit = await _lookupDatabaseOnly(normalized, roomId: roomId);
+    if (dbHit != 'Other') return dbHit;
+
     // 5. Rate-limited & App-Check-enforced Firebase AI Logic fallback
     if (!await _canCallAi()) return 'Other';
+    await _recordAiCall();
+    return _callAiModel(normalized);
+  }
 
+  static Future<String> _callAiModel(String normalized) async {
     try {
-      await _recordAiCall();
       final vertex = FirebaseAI.vertexAI(
         appCheck: FirebaseAppCheck.instance,
         auth: FirebaseAuth.instance,

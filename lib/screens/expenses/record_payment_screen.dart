@@ -113,7 +113,12 @@ class _RecordPaymentScreenState extends State<RecordPaymentScreen> {
 
   Future<void> _pickProofImage(ImageSource source) async {
     try {
-      final picked = await ImagePicker().pickImage(source: source);
+      final picked = await ImagePicker().pickImage(
+        source: source,
+        maxWidth: 1280,
+        maxHeight: 1280,
+        imageQuality: 78,
+      );
       if (picked == null) return;
 
       if (mounted) setState(() => _isProcessingProof = true);

@@ -55,6 +55,9 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
 
   // Split Data
   Set<String> _selectedSplitMembers = {}; // For Equal split
+  bool _showEqualExtras = false;
+  final Map<String, double> _equalExtraSplits = {};
+  final Map<String, TextEditingController> _equalExtraControllers = {};
   final Map<String, double> _percentageSplits = {};
   Set<String> _selectedPercentMembers = {};
   final Set<String> _manuallyEditedPercent = {};
@@ -247,6 +250,9 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
       c.dispose();
     }
     for (var c in _exactControllers.values) {
+      c.dispose();
+    }
+    for (var c in _equalExtraControllers.values) {
       c.dispose();
     }
     super.dispose();
@@ -584,6 +590,14 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                                           return newValue;
                                         }),
                                       ],
+                                      onChanged: (_) {
+                                        setState(() {
+                                          if (_splitMethod ==
+                                              SplitMethod.exact) {
+                                            _distributeRemainingExact();
+                                          }
+                                        });
+                                      },
                                       validator: (val) {
                                         if (val == null || val.trim().isEmpty) {
                                           return 'Required';
@@ -672,9 +686,70 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              _buildSplitMethodSelector(),
-                              const SizedBox(height: 16),
-                              _buildSplitSection(),
+                              if ((double.tryParse(_amountController.text) ??
+                                      0.0) <=
+                                  0) ...[
+                                Container(
+                                  width: double.infinity,
+                                  margin: const EdgeInsets.only(bottom: 12),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                    vertical: 10,
+                                  ),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFFFBEB),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                      color: const Color(0xFFFDE68A),
+                                    ),
+                                  ),
+                                  child: const Row(
+                                    children: [
+                                      Icon(
+                                        Icons.lock_outline_rounded,
+                                        size: 17,
+                                        color: Color(0xFFB45309),
+                                      ),
+                                      SizedBox(width: 8),
+                                      Expanded(
+                                        child: Text(
+                                          'Enter an amount above to enable splitting.',
+                                          style: TextStyle(
+                                            fontSize: 12.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF92400E),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                              IgnorePointer(
+                                ignoring:
+                                    (double.tryParse(_amountController.text) ??
+                                        0.0) <=
+                                    0,
+                                child: Opacity(
+                                  opacity:
+                                      (double.tryParse(
+                                                _amountController.text,
+                                              ) ??
+                                              0.0) >
+                                          0
+                                      ? 1.0
+                                      : 0.45,
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      _buildSplitMethodSelector(),
+                                      const SizedBox(height: 16),
+                                      _buildSplitSection(),
+                                    ],
+                                  ),
+                                ),
+                              ),
                             ],
                           ),
                         ),
@@ -2070,6 +2145,232 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
             );
           }).toList(),
         ),
+        if (_selectedSplitMembers.isNotEmpty) ...[
+          const SizedBox(height: 12),
+          _buildEqualExtrasSection(primaryColor),
+        ],
+      ],
+    );
+  }
+
+  TextEditingController _getEqualExtraController(String uid) {
+    return _equalExtraControllers.putIfAbsent(uid, () {
+      final val = _equalExtraSplits[uid] ?? 0.0;
+      return TextEditingController(text: val > 0 ? _formatPercent(val) : '');
+    });
+  }
+
+  Widget _buildEqualExtrasSection(Color primaryColor) {
+    final totalExpense = double.tryParse(_amountController.text) ?? 0.0;
+    final totalExtras = _selectedSplitMembers.fold<double>(
+      0.0,
+      (sum, uid) => sum + (_equalExtraSplits[uid] ?? 0.0),
+    );
+    final remaining = totalExpense - totalExtras;
+    final exceedsTotal = totalExpense > 0 && remaining < -0.01;
+    final perPerson = _selectedSplitMembers.isNotEmpty && remaining > 0
+        ? remaining / _selectedSplitMembers.length
+        : 0.0;
+    final hasAnyExtra = _selectedSplitMembers.any(
+      (uid) => (_equalExtraSplits[uid] ?? 0.0) > 0,
+    );
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        InkWell(
+          borderRadius: BorderRadius.circular(10),
+          onTap: () => setState(() => _showEqualExtras = !_showEqualExtras),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
+              children: [
+                Icon(
+                  _showEqualExtras
+                      ? Icons.remove_circle_outline_rounded
+                      : Icons.add_circle_outline_rounded,
+                  size: 17,
+                  color: primaryColor,
+                ),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(
+                    hasAnyExtra
+                        ? 'Personal extras added (₹${_formatPercent(totalExtras)})'
+                        : 'Add personal extra (optional)',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: primaryColor,
+                    ),
+                  ),
+                ),
+                Icon(
+                  _showEqualExtras
+                      ? Icons.keyboard_arrow_up_rounded
+                      : Icons.keyboard_arrow_down_rounded,
+                  size: 18,
+                  color: primaryColor,
+                ),
+              ],
+            ),
+          ),
+        ),
+        if (_showEqualExtras) ...[
+          const SizedBox(height: 8),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF8FAFF),
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: exceedsTotal
+                    ? Colors.red.withValues(alpha: 0.5)
+                    : const Color(0xFFE2E8F0),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  exceedsTotal
+                      ? 'Personal extras (₹${_formatPercent(totalExtras)}) exceed total ₹${_formatPercent(totalExpense)}.'
+                      : totalExpense > 0
+                      ? 'Remaining ₹${_formatPercent(remaining)} ÷ ${_selectedSplitMembers.length} = ₹${perPerson.toStringAsFixed(2)} each'
+                      : 'Add any extra personal item here; the rest splits equally among all selected members.',
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: exceedsTotal
+                        ? Colors.red[700]
+                        : const Color(0xFF475569),
+                  ),
+                ),
+                const SizedBox(height: 10),
+                ..._selectedSplitMembers.map((uid) {
+                  final name = uid == FirebaseAuth.instance.currentUser?.uid
+                      ? 'You'
+                      : (_memberNames[uid] ?? 'Unknown');
+                  final extra = _equalExtraSplits[uid] ?? 0.0;
+                  final finalShare = perPerson + extra;
+                  final ctrl = _getEqualExtraController(uid);
+
+                  return Padding(
+                    padding: const EdgeInsets.only(bottom: 8),
+                    child: Row(
+                      children: [
+                        _buildMemberAvatar(uid, radius: 12),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                name,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              if (totalExpense > 0)
+                                Text(
+                                  extra > 0
+                                      ? 'Total: ₹${finalShare.toStringAsFixed(2)}'
+                                      : 'Share: ₹${perPerson.toStringAsFixed(2)}',
+                                  style: TextStyle(
+                                    fontSize: 11,
+                                    color: extra > 0
+                                        ? primaryColor
+                                        : Colors.grey[600],
+                                    fontWeight: extra > 0
+                                        ? FontWeight.w600
+                                        : FontWeight.w400,
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                        SizedBox(
+                          width: 104,
+                          height: 36,
+                          child: TextFormField(
+                            controller: ctrl,
+                            keyboardType: const TextInputType.numberWithOptions(
+                              decimal: true,
+                            ),
+                            textAlign: TextAlign.right,
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                            ),
+                            decoration: InputDecoration(
+                              prefixText: '+ ₹',
+                              hintText: '0',
+                              isDense: true,
+                              filled: true,
+                              fillColor: Colors.white,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 8,
+                              ),
+                              border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFFE2E8F0),
+                                ),
+                              ),
+                              enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(10),
+                                borderSide: const BorderSide(
+                                  color: Color(0xFFE2E8F0),
+                                ),
+                              ),
+                            ),
+                            onChanged: (val) {
+                              double parsed = double.tryParse(val) ?? 0.0;
+                              if (parsed < 0) parsed = 0.0;
+
+                              if (totalExpense > 0) {
+                                final otherExtras = _selectedSplitMembers
+                                    .where((other) => other != uid)
+                                    .fold<double>(
+                                      0.0,
+                                      (acc, other) =>
+                                          acc + (_equalExtraSplits[other] ?? 0.0),
+                                    );
+                                final maxAllowed = (totalExpense - otherExtras)
+                                    .clamp(0.0, totalExpense);
+                                if (parsed > maxAllowed + 0.001) {
+                                  parsed = maxAllowed;
+                                  final clampedText = parsed > 0
+                                      ? _formatPercent(parsed)
+                                      : '';
+                                  ctrl.value = TextEditingValue(
+                                    text: clampedText,
+                                    selection: TextSelection.collapsed(
+                                      offset: clampedText.length,
+                                    ),
+                                  );
+                                }
+                              }
+
+                              setState(() {
+                                _equalExtraSplits[uid] = parsed;
+                              });
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  );
+                }),
+              ],
+            ),
+          ),
+        ],
       ],
     );
   }
@@ -2163,6 +2464,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
         ..._allParticipantUids.map((uid) {
           final isSelected = _selectedPercentMembers.contains(uid);
           final isAuto = isSelected && !_manuallyEditedPercent.contains(uid);
+          final isLastAuto = isAuto && autoCandidates.length <= 1;
           final isRemainderTarget =
               isAuto && autoCandidates.isNotEmpty && autoCandidates.last == uid;
 
@@ -2194,6 +2496,15 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                       } else {
                         _selectedPercentMembers.remove(uid);
                         _manuallyEditedPercent.remove(uid);
+                        // Ensure at least 1 selected member remains Auto-calculated
+                        if (_selectedPercentMembers.isNotEmpty &&
+                            _selectedPercentMembers.every(
+                              (u) => _manuallyEditedPercent.contains(u),
+                            )) {
+                          _manuallyEditedPercent.remove(
+                            _selectedPercentMembers.last,
+                          );
+                        }
                       }
                       _distributeRemainingPercent();
                     });
@@ -2202,17 +2513,47 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                 _buildMemberAvatar(uid, radius: 13),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    uid == FirebaseAuth.instance.currentUser?.uid
-                        ? 'You'
-                        : (_memberNames[uid] ?? 'Unknown'),
-                    style: TextStyle(
-                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                      color: isSelected
-                          ? const Color(0xFF1A1F36)
-                          : Colors.grey[500],
-                    ),
-                    overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        uid == FirebaseAuth.instance.currentUser?.uid
+                            ? 'You'
+                            : (_memberNames[uid] ?? 'Unknown'),
+                        style: TextStyle(
+                          fontWeight: isSelected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: isSelected
+                              ? const Color(0xFF1A1F36)
+                              : Colors.grey[500],
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (isSelected)
+                        GestureDetector(
+                          onTap: !isAuto
+                              ? () {
+                                  setState(() {
+                                    _manuallyEditedPercent.remove(uid);
+                                    _distributeRemainingPercent();
+                                  });
+                                }
+                              : null,
+                          child: Text(
+                            isLastAuto
+                                ? 'Auto-balance (locked)'
+                                : (isAuto
+                                      ? 'Auto-split'
+                                      : 'Fixed • Tap to reset'),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: isAuto ? primaryColor : Colors.orange[700],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 if (isSelected) ...[
@@ -2237,6 +2578,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                         Expanded(
                           child: TextFormField(
                             key: ValueKey('percent_$uid'),
+                            readOnly: isLastAuto,
                             controller: _getPercentController(
                               uid,
                               _percentageSplits[uid] ?? 0,
@@ -2270,6 +2612,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                               ),
                             ],
                             onChanged: (val) {
+                              if (isLastAuto) return;
                               double entered = double.tryParse(val) ?? 0;
                               // Compute max allowed from other locked/selected users
                               final otherHasAuto = _selectedPercentMembers.any(
@@ -2520,13 +2863,14 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
         ),
         const SizedBox(height: 2),
         Text(
-          'Total auto-balances to ₹${_formatPercent(totalExpense)} and cannot exceed it.',
+          'Enter a fixed amount for specific members — the remaining balance auto-splits equally among everyone else.',
           style: TextStyle(fontSize: 12, color: Colors.grey[600]),
         ),
         const SizedBox(height: 10),
         ..._allParticipantUids.map((uid) {
           final isSelected = _selectedExactMembers.contains(uid);
           final isAuto = isSelected && !_manuallyEditedExact.contains(uid);
+          final isLastAuto = isAuto && autoCandidates.length <= 1;
           final isRemainderTarget =
               isAuto && autoCandidates.isNotEmpty && autoCandidates.last == uid;
 
@@ -2558,6 +2902,15 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                       } else {
                         _selectedExactMembers.remove(uid);
                         _manuallyEditedExact.remove(uid);
+                        // Ensure at least 1 selected member remains Auto-calculated
+                        if (_selectedExactMembers.isNotEmpty &&
+                            _selectedExactMembers.every(
+                              (u) => _manuallyEditedExact.contains(u),
+                            )) {
+                          _manuallyEditedExact.remove(
+                            _selectedExactMembers.last,
+                          );
+                        }
                       }
                       _distributeRemainingExact();
                     });
@@ -2566,17 +2919,47 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                 _buildMemberAvatar(uid, radius: 13),
                 const SizedBox(width: 8),
                 Expanded(
-                  child: Text(
-                    uid == FirebaseAuth.instance.currentUser?.uid
-                        ? 'You'
-                        : (_memberNames[uid] ?? 'Unknown'),
-                    style: TextStyle(
-                      fontWeight: isSelected ? FontWeight.w600 : FontWeight.w400,
-                      color: isSelected
-                          ? const Color(0xFF1A1F36)
-                          : Colors.grey[500],
-                    ),
-                    overflow: TextOverflow.ellipsis,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        uid == FirebaseAuth.instance.currentUser?.uid
+                            ? 'You'
+                            : (_memberNames[uid] ?? 'Unknown'),
+                        style: TextStyle(
+                          fontWeight: isSelected
+                              ? FontWeight.w600
+                              : FontWeight.w400,
+                          color: isSelected
+                              ? const Color(0xFF1A1F36)
+                              : Colors.grey[500],
+                        ),
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      if (isSelected)
+                        GestureDetector(
+                          onTap: !isAuto
+                              ? () {
+                                  setState(() {
+                                    _manuallyEditedExact.remove(uid);
+                                    _distributeRemainingExact();
+                                  });
+                                }
+                              : null,
+                          child: Text(
+                            isLastAuto
+                                ? 'Auto-balance (locked)'
+                                : (isAuto
+                                      ? 'Auto-split'
+                                      : 'Fixed • Tap to reset'),
+                            style: TextStyle(
+                              fontSize: 10.5,
+                              fontWeight: FontWeight.w600,
+                              color: isAuto ? primaryColor : Colors.orange[700],
+                            ),
+                          ),
+                        ),
+                    ],
                   ),
                 ),
                 if (isSelected) ...[
@@ -2611,6 +2994,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                         Expanded(
                           child: TextFormField(
                             key: ValueKey('exact_$uid'),
+                            readOnly: isLastAuto,
                             controller: _getExactController(
                               uid,
                               _exactSplits[uid] ?? 0,
@@ -2644,6 +3028,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
                               ),
                             ],
                             onChanged: (val) {
+                              if (isLastAuto) return;
                               double entered = double.tryParse(val) ?? 0;
                               if (totalExpense > 0) {
                                 final otherHasAuto = _selectedExactMembers.any(
@@ -2737,7 +3122,9 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
     final picker = ImagePicker();
     final image = await picker.pickImage(
       source: ImageSource.gallery,
-      imageQuality: 85,
+      maxWidth: 1280,
+      maxHeight: 1280,
+      imageQuality: 78,
     );
     if (image != null) {
       setState(() => _receiptImage = image);
@@ -2934,9 +3321,24 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
         );
         return null;
       }
-      final perPerson = totalAmount / _selectedSplitMembers.length;
+      final totalExtras = _selectedSplitMembers.fold<double>(
+        0.0,
+        (totalSum, uid) => totalSum + (_equalExtraSplits[uid] ?? 0.0),
+      );
+      if (totalExtras > totalAmount + 0.01) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              'Personal extras (₹${totalExtras.toStringAsFixed(2)}) cannot exceed total (₹${totalAmount.toStringAsFixed(2)})',
+            ),
+          ),
+        );
+        return null;
+      }
+      final remaining = (totalAmount - totalExtras).clamp(0.0, totalAmount);
+      final perPerson = remaining / _selectedSplitMembers.length;
       for (var uid in _selectedSplitMembers) {
-        finalSplits[uid] = perPerson;
+        finalSplits[uid] = perPerson + (_equalExtraSplits[uid] ?? 0.0);
       }
     } else if (_splitMethod == SplitMethod.percentage) {
       double totalPercent = 0;

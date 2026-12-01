@@ -166,16 +166,16 @@ class FirestoreService {
     _isSyncingInProgress = true;
 
     try {
-      // 1. Fetch ALL personal expenses client-side to avoid Firestore index issues
-      final existingSnap = await personalExpensesRef(uid).get();
+      // 1. Fetch only previously room-synced personal expenses
+      final existingSnap = await personalExpensesRef(
+        uid,
+      ).where('isRoomSync', isEqualTo: true).get();
       final existingSynced = <String, DocumentReference>{}; // srcId -> docRef
       for (final doc in existingSnap.docs) {
         final data = doc.data() as Map<String, dynamic>? ?? {};
-        if (data['isRoomSync'] == true) {
-          final srcId = data['sourceRoomExpenseId'] as String?;
-          if (srcId != null && srcId.isNotEmpty) {
-            existingSynced[srcId] = doc.reference;
-          }
+        final srcId = data['sourceRoomExpenseId'] as String?;
+        if (srcId != null && srcId.isNotEmpty) {
+          existingSynced[srcId] = doc.reference;
         }
       }
 
@@ -183,13 +183,21 @@ class FirestoreService {
       final roomsSnap = await _rooms.where('members', arrayContains: uid).get();
       int added = 0;
 
+      final now = DateTime.now();
+      final monthStart = DateTime(now.year, now.month, 1);
+      final monthStartTs = Timestamp.fromDate(monthStart);
+
       for (final roomDoc in roomsSnap.docs) {
         final roomData = roomDoc.data() as Map<String, dynamic>? ?? {};
         final roomName = (roomData['name'] ?? 'Room') as String;
         final roomId = roomDoc.id;
 
-        // 3. Fetch expenses for this room
-        final expSnap = await _rooms.doc(roomId).collection('expenses').get();
+        // 3. Fetch only current month's expenses for this room
+        final expSnap = await _rooms
+            .doc(roomId)
+            .collection('expenses')
+            .where('createdAt', isGreaterThanOrEqualTo: monthStartTs)
+            .get();
 
         for (final expDoc in expSnap.docs) {
           final expData = expDoc.data() as Map<String, dynamic>? ?? {};
@@ -660,16 +668,31 @@ class FirestoreService {
   }
 
   /// Stream list of expenses for a room. Each expense map includes 'id'.
-  Stream<List<Map<String, dynamic>>> expensesForRoom(String roomId) {
-    return expensesRef(roomId)
-        .orderBy('createdAt', descending: true)
-        .snapshots()
-        .map(
+  /// Pass [limit] to paginate recent expenses and reduce Firestore reads.
+  Stream<List<Map<String, dynamic>>> expensesForRoom(
+    String roomId, {
+    int? limit,
+  }) {
+    Query query = expensesRef(roomId).orderBy('createdAt', descending: true);
+    if (limit != null) {
+      query = query.limit(limit);
+    }
+    return query.snapshots().map(
           (snap) => snap.docs.map((d) {
             final m = d.data() as Map<String, dynamic>;
             return {...m, 'id': d.id};
           }).toList(),
         );
+  }
+
+  /// Fetch total expenses sum for a room using Firestore aggregation (1 index read).
+  Future<double?> getRoomExpensesTotal(String roomId) async {
+    try {
+      final agg = await expensesRef(roomId).aggregate(sum('amount')).get();
+      return agg.getSum('amount') ?? 0.0;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Add expense document to room's expenses subcollection.
@@ -2495,7 +2518,11 @@ class FirestoreService {
     print(
       '📝 Creating notification: $title for user: $userId in room: $roomId',
     );
-    await _notificationsRef().add(notification.toMap());
+    final notifData = notification.toMap();
+    notifData['expiresAt'] = Timestamp.fromDate(
+      DateTime.now().add(const Duration(days: 60)),
+    );
+    await _notificationsRef().add(notifData);
     print('✅ Notification created successfully in Firestore');
   }
 

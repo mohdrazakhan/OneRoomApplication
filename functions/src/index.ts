@@ -24,28 +24,60 @@ async function sendToRoom(roomId: string, title: string, body: string, data: Rec
   await messaging.send(message);
 }
 
-// Helper: fetch FCM tokens for a user
-async function getUserTokens(uid: string): Promise<string[]> {
-  const snap = await db.collection('users').doc(uid).collection('tokens').get();
-  return snap.docs.map((d: admin.firestore.QueryDocumentSnapshot) => (d.data().token as string)).filter(Boolean);
+interface TokenEntry {
+  token: string;
+  ref: admin.firestore.DocumentReference;
 }
 
-// Helper: send to a set of tokens in chunks
-async function sendToTokens(tokens: string[], title: string, body: string, data: Record<string, string>) {
-  const chunks: string[][] = [];
-  const size = 500;
-  for (let i = 0; i < tokens.length; i += size) chunks.push(tokens.slice(i, i + size));
+const DEAD_TOKEN_CODES = new Set([
+  'messaging/registration-token-not-registered',
+  'messaging/invalid-registration-token',
+]);
 
-  for (const chunk of chunks) {
+// Helper: fetch FCM tokens + doc refs for a user (so dead tokens can be pruned)
+async function getUserTokenEntries(uid: string): Promise<TokenEntry[]> {
+  const snap = await db.collection('users').doc(uid).collection('tokens').get();
+  return snap.docs
+    .map((d: admin.firestore.QueryDocumentSnapshot) => ({
+      token: (d.data().token as string) || '',
+      ref: d.ref,
+    }))
+    .filter((e: TokenEntry) => Boolean(e.token));
+}
+
+async function pruneDeadTokensFromResponse(
+  entries: TokenEntry[],
+  resp: admin.messaging.BatchResponse,
+) {
+  const deletes: Promise<any>[] = [];
+  resp.responses.forEach((r, idx) => {
+    if (!r.success && r.error && DEAD_TOKEN_CODES.has(r.error.code)) {
+      const ref = entries[idx]?.ref;
+      if (ref) {
+        deletes.push(ref.delete().catch(() => {}));
+      }
+    }
+  });
+  if (deletes.length > 0) {
+    await Promise.all(deletes);
+  }
+}
+
+// Helper: send to a set of tokens in chunks and auto-prune dead tokens
+async function sendToTokens(entries: TokenEntry[], title: string, body: string, data: Record<string, string>) {
+  const size = 500;
+  for (let i = 0; i < entries.length; i += size) {
+    const chunk = entries.slice(i, i + size);
     if (!chunk.length) continue;
     const message: admin.messaging.MulticastMessage = {
-      tokens: chunk,
+      tokens: chunk.map((e) => e.token),
       notification: { title, body },
       data: Object.fromEntries(Object.entries(data).map(([k, v]) => [k, String(v)])),
       android: { priority: 'high', notification: { channelId: 'one_room_channel' } },
       apns: { payload: { aps: { sound: 'default' } } },
     };
-    await messaging.sendEachForMulticast(message);
+    const resp = await messaging.sendEachForMulticast(message);
+    await pruneDeadTokensFromResponse(chunk, resp);
   }
 }
 
@@ -74,7 +106,7 @@ async function sendToRoomExceptSender(
     const notificationType = data.type || '';
     
     // Collect tokens for recipients who have the relevant notification setting enabled
-    const allTokens: string[] = [];
+    const allTokens: TokenEntry[] = [];
     for (const uid of recipients) {
       // Check user's notification preferences
       const userDoc = await db.collection('users').doc(uid).get();
@@ -105,7 +137,7 @@ async function sendToRoomExceptSender(
       if (!shouldSendToUser) continue;
       
       // If user wants this type of notification, get their tokens
-      const tokens = await getUserTokens(uid);
+      const tokens = await getUserTokenEntries(uid);
       allTokens.push(...tokens);
     }
 
@@ -180,18 +212,16 @@ export const onDirectMessageCreated = functions.firestore
     const senderAvatar = chatData.memberAvatars?.[senderUid] || null;
 
     // Fetch recipient tokens
-    const tokens = await getUserTokens(recipientUid);
-    if (!tokens.length) return;
+    const tokenEntries = await getUserTokenEntries(recipientUid);
+    if (!tokenEntries.length) return;
 
     // Send push notification with custom channel and sound
-    const chunks: string[][] = [];
     const size = 500;
-    for (let i = 0; i < tokens.length; i += size) chunks.push(tokens.slice(i, i + size));
-
-    for (const chunk of chunks) {
+    for (let i = 0; i < tokenEntries.length; i += size) {
+      const chunk = tokenEntries.slice(i, i + size);
       if (!chunk.length) continue;
       const message: admin.messaging.MulticastMessage = {
-        tokens: chunk,
+        tokens: chunk.map((e) => e.token),
         notification: {
           title: `💬 ${senderName}`,
           body: text,
@@ -220,7 +250,8 @@ export const onDirectMessageCreated = functions.firestore
           },
         },
       };
-      await messaging.sendEachForMulticast(message);
+      const resp = await messaging.sendEachForMulticast(message);
+      await pruneDeadTokensFromResponse(chunk, resp);
     }
     console.log(`💬 Direct message notification sent from ${senderName} to ${recipientUid}`);
   });
@@ -260,7 +291,23 @@ export const onExpenseUpdated = functions.firestore
     ctx: functions.EventContext,
   ) => {
     const roomId = ctx.params.roomId as string;
-    const after = change.after.data() as Record<string, any>;
+    const before = (change.before.data() || {}) as Record<string, any>;
+    const after = (change.after.data() || {}) as Record<string, any>;
+
+    // Skip push notifications ONLY when triggered by onRoomAutoCategorize
+    const beforeKeys = Object.keys(before);
+    const afterKeys = Object.keys(after);
+    const allKeys = new Set([...beforeKeys, ...afterKeys]);
+    const changedKeys = [...allKeys].filter(
+      (k) => JSON.stringify(before[k]) !== JSON.stringify(after[k]),
+    );
+    const isAutoCategorizeOnly =
+      changedKeys.includes('autoCategorizedAt') &&
+      changedKeys.every((k) => k === 'category' || k === 'autoCategorizedAt');
+    if (changedKeys.length === 0 || isAutoCategorizeOnly) {
+      return;
+    }
+
     const description = (after.description as string) || 'an expense';
     const senderUid = after.updatedBy || after.paidBy || after.createdBy || after.uid;
 
@@ -387,48 +434,64 @@ export const dailyTaskReminders = functions.pubsub
     const start = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate(), 0, 0, 0));
     const end = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() + 1, 0, 0, 0));
 
-    // For each room, fetch today's taskInstances and notify assignees
-    const roomsSnap = await db.collection('rooms').get();
-    for (const room of roomsSnap.docs) {
-      const roomId = room.id;
-      const roomName = (room.data().name as string) || 'Room';
-      const q = db
-        .collection('rooms')
-        .doc(roomId)
-        .collection('taskInstances')
-        .where('scheduledDate', '>=', admin.firestore.Timestamp.fromDate(start))
-        .where('scheduledDate', '<', admin.firestore.Timestamp.fromDate(end));
+    // Single collectionGroup query instead of scanning every room + subcollection
+    const tasksSnap = await db
+      .collectionGroup('taskInstances')
+      .where('scheduledDate', '>=', admin.firestore.Timestamp.fromDate(start))
+      .where('scheduledDate', '<', admin.firestore.Timestamp.fromDate(end))
+      .get();
 
-      const snap = await q.get();
-      if (snap.empty) continue;
+    if (tasksSnap.empty) return null;
 
-      // Group by assignee
-      const byUser = new Map<string, string[]>();
-      for (const d of snap.docs) {
-        const data = d.data() as any;
-        const uid = data.assignedTo as string | undefined;
-        const title = (data.taskTitle as string) || (data.title as string) || 'Task';
-        if (!uid) continue;
-        const arr = byUser.get(uid) ?? [];
-        arr.push(title);
-        byUser.set(uid, arr);
+    // Group by roomId -> assignee uid -> task titles
+    const byRoomAndUser = new Map<string, Map<string, string[]>>();
+    for (const d of tasksSnap.docs) {
+      const roomId = d.ref.parent.parent?.id;
+      if (!roomId) continue;
+      const data = d.data() as any;
+      const uid = data.assignedTo as string | undefined;
+      if (!uid) continue;
+      const title = (data.taskTitle as string) || (data.title as string) || 'Task';
+
+      let byUser = byRoomAndUser.get(roomId);
+      if (!byUser) {
+        byUser = new Map<string, string[]>();
+        byRoomAndUser.set(roomId, byUser);
       }
+      const arr = byUser.get(uid) ?? [];
+      arr.push(title);
+      byUser.set(uid, arr);
+    }
+
+    const userEnabledCache = new Map<string, boolean>();
+    const userTokensCache = new Map<string, TokenEntry[]>();
+
+    for (const [roomId, byUser] of byRoomAndUser.entries()) {
+      let roomName = 'Room';
+      try {
+        const roomDoc = await db.collection('rooms').doc(roomId).get();
+        roomName = (roomDoc.data()?.name as string) || 'Room';
+      } catch {}
 
       for (const [uid, titles] of byUser.entries()) {
-        // Check if user has task reminders enabled
-        const userDoc = await db.collection('users').doc(uid).get();
-        const userData = userDoc.data();
-        
-        if (!userData) continue;
-        
-        // Check both master toggle and task reminders toggle
-        const notificationsEnabled = userData.notificationsEnabled ?? true;
-        const taskRemindersEnabled = userData.taskRemindersEnabled ?? true;
-        
-        if (!notificationsEnabled || !taskRemindersEnabled) continue;
-        
-        const tokens = await getUserTokens(uid);
+        let enabled = userEnabledCache.get(uid);
+        if (enabled === undefined) {
+          const userDoc = await db.collection('users').doc(uid).get();
+          const userData = userDoc.data();
+          const notificationsEnabled = userData?.notificationsEnabled ?? true;
+          const taskRemindersEnabled = userData?.taskRemindersEnabled ?? true;
+          enabled = Boolean(userData) && notificationsEnabled && taskRemindersEnabled;
+          userEnabledCache.set(uid, enabled);
+        }
+        if (!enabled) continue;
+
+        let tokens = userTokensCache.get(uid);
+        if (!tokens) {
+          tokens = await getUserTokenEntries(uid);
+          userTokensCache.set(uid, tokens);
+        }
         if (!tokens.length) continue;
+
         const body = titles.length === 1
           ? `Don't forget: "${titles[0]}" in ${roomName}`
           : `You have ${titles.length} tasks today in ${roomName}`;
@@ -701,3 +764,261 @@ export const sendBroadcastHttp = functions.https.onRequest(async (req, res) => {
   await logAdminAction('sendBroadcastHttp', `ip:${clientIp}`, { title });
   res.status(200).json({ success: true, message: 'Broadcast sent' });
 });
+
+// =============================================================================
+// ONE-TIME SERVER-SIDE AUTO-CATEGORIZATION FOR OLD ROOMS
+// Runs in the cloud when `autoCategorizedAt` is set on `rooms/{roomId}`,
+// so it completes even if the user closes the app immediately.
+// Updates ONLY `category` (no audit logs, no push notifications).
+// =============================================================================
+
+const AUTO_CATEGORIES = [
+  'Food',
+  'Snacks',
+  'Groceries',
+  'Utilities',
+  'Rent',
+  'Transport',
+  'Health',
+  'Shopping',
+  'Electronics',
+  'Maintenance',
+  'Stationery',
+  'Fitness',
+  'Trips',
+  'Entertainment',
+  'Cleaning',
+  'Other',
+];
+
+const KEYWORD_CATEGORY_MAP: Record<string, string[]> = {
+  Food: ['biryani', 'lunch', 'dinner', 'breakfast', 'meal', 'thali', 'roti', 'paratha', 'dosa', 'idli', 'zomato', 'swiggy', 'restaurant', 'hotel', 'tiffin', 'food', 'chicken', 'mutton', 'fish', 'paneer', 'khana', 'nashta', 'poha', 'upma', 'chole', 'rajma', 'kadai'],
+  Snacks: ['pizza', 'burger', 'roll', 'rolls', 'kathi roll', 'frankie', 'shawarma', 'momos', 'samosa', 'kachori', 'pakora', 'chaat', 'panipuri', 'golgappa', 'vada pav', 'pav bhaji', 'sandwich', 'fries', 'noodles', 'maggi', 'pasta', 'nuggets', 'snack', 'snacks', 'chai', 'tea', 'coffee', 'cold coffee', 'cafe', 'juice', 'lassi', 'shake', 'ice cream', 'cake', 'pastry', 'donut', 'mithai', 'sweets', 'chips', 'namkeen', 'kurkure', 'fast food'],
+  Groceries: ['milk', 'doodh', 'bread', 'egg', 'eggs', 'anda', 'ande', 'rice', 'chawal', 'atta', 'flour', 'maida', 'besan', 'suji', 'dal', 'lentils', 'oil', 'tel', 'ghee', 'butter', 'makhan', 'curd', 'dahi', 'sugar', 'cheeni', 'salt', 'namak', 'spice', 'masala', 'haldi', 'mirch', 'jeera', 'onion', 'pyaz', 'potato', 'aloo', 'tomato', 'tamatar', 'vegetable', 'vegetables', 'veggies', 'sabzi', 'bhaji', 'fruit', 'fruits', 'fal', 'apple', 'banana', 'kela', 'mango', 'aam', 'papaya', 'papeeta', 'grocery', 'groceries', 'kirana', 'ration', 'blinkit', 'zepto', 'instamart', 'bigbasket', 'dmart', 'supermarket', 'biscuit', 'biscuits', 'water bottle', 'water', 'pani', 'paani', 'bisleri'],
+  Utilities: ['electricity', 'electric', 'power', 'bijli', 'light bill', 'wifi', 'internet', 'broadband', 'fiber', 'jiofiber', 'airtel', 'recharge', 'mobile bill', 'gas', 'cylinder', 'lpg', 'water bill', 'pani bill', 'bill', 'utility', 'utilities', 'dth', 'cable', 'inverter'],
+  Rent: ['rent', 'kiraya', 'room rent', 'house rent', 'flat rent', 'pg', 'hostel', 'deposit', 'security deposit', 'maintenance', 'society', 'brokerage', 'lease'],
+  Transport: ['uber', 'ola', 'rapido', 'auto', 'rickshaw', 'cab', 'taxi', 'bus', 'metro', 'train', 'ticket', 'petrol', 'diesel', 'fuel', 'cng', 'parking', 'toll', 'bike', 'scooter', 'commute', 'fare', 'bhada'],
+  Health: ['medicine', 'dawa', 'dawai', 'tablet', 'syrup', 'paracetamol', 'dolo', 'crocin', 'pharmacy', 'medical', 'doctor', 'clinic', 'hospital', 'checkup', 'blood test', 'bandage', 'first aid', 'dettol', 'ors', 'vitamin'],
+  Shopping: ['clothes', 'kapde', 'shirt', 'tshirt', 'jeans', 'shoes', 'chappal', 'slipper', 'sandal', 'bag', 'backpack', 'watch', 'perfume', 'deo', 'cream', 'lotion', 'amazon', 'flipkart', 'myntra', 'meesho', 'shopping', 'gift', 'bedsheet', 'pillow', 'towel', 'curtain', 'umbrella'],
+  Electronics: ['laptop', 'phone', 'mobile', 'charger', 'cable', 'adapter', 'earphone', 'earphones', 'headphone', 'headphones', 'airpods', 'powerbank', 'mouse', 'keyboard', 'pendrive', 'ssd', 'router', 'extension board', 'bulb', 'led', 'fan', 'cooler', 'heater', 'kettle', 'iron', 'mixer', 'fridge', 'tv', 'speaker', 'battery'],
+  Maintenance: ['repair', 'plumber', 'electrician', 'carpenter', 'painter', 'ac service', 'ro service', 'filter', 'key', 'lock', 'tala', 'paint', 'hardware', 'pipe', 'tap', 'nal', 'switch', 'socket', 'wiring', 'furniture', 'mattress', 'pest control'],
+  Stationery: ['book', 'books', 'kitab', 'notebook', 'copy', 'register', 'pen', 'pencil', 'stationery', 'xerox', 'photocopy', 'printout', 'printing', 'tuition', 'coaching', 'course', 'udemy', 'coursera', 'exam', 'library', 'assignment', 'notes', 'office', 'coworking', 'desk', 'chair', 'courier', 'folder', 'file', 'whiteboard', 'marker', 'webcam', 'mic'],
+  Fitness: ['gym', 'fitness', 'membership', 'protein', 'whey', 'creatine', 'supplement', 'yoga', 'badminton', 'cricket', 'football', 'turf', 'sports', 'swimming', 'dumbbell'],
+  Trips: ['trip', 'travel', 'vacation', 'holiday', 'tour', 'flight', 'irctc', 'redbus', 'makemytrip', 'goibibo', 'oyo', 'hotel booking', 'stay', 'trek', 'camping', 'outing', 'picnic'],
+  Entertainment: ['movie', 'cinema', 'pvr', 'inox', 'bookmyshow', 'netflix', 'prime', 'hotstar', 'spotify', 'youtube', 'subscription', 'game', 'gaming', 'bowling', 'party', 'concert', 'park'],
+  Cleaning: ['broom', 'mop', 'pocha', 'jhadu', 'detergent', 'surf', 'tide', 'ariel', 'vim', 'dishwash', 'bartan', 'harpic', 'lizol', 'phenyl', 'sanitizer', 'soap', 'sabun', 'handwash', 'shampoo', 'toothpaste', 'manjan', 'brush', 'toilet paper', 'tissue', 'garbage bag', 'kachra', 'dustbin', 'cleaner', 'cleaning', 'safai', 'laundry', 'dhobi', 'maid', 'kaamwali', 'wash'],
+};
+
+function toProductDocId(normalized: string): string {
+  const cleaned = normalized
+    .replace(/[^a-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '');
+  if (cleaned.length >= 2) {
+    return cleaned.slice(0, 100);
+  }
+  return Buffer.from(normalized, 'utf8')
+    .toString('base64url')
+    .replace(/=/g, '')
+    .slice(0, 100);
+}
+
+function matchKeywordCategory(normalized: string): string {
+  for (const [cat, keywords] of Object.entries(KEYWORD_CATEGORY_MAP)) {
+    for (const kw of keywords) {
+      const escaped = kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      if (new RegExp(`\\b${escaped}\\b`).test(normalized)) {
+        return cat;
+      }
+    }
+  }
+  return 'Other';
+}
+
+async function classifyWithVertexAiServer(
+  normalized: string,
+  accessToken: string,
+): Promise<string> {
+  const projectId = process.env.GCLOUD_PROJECT || 'one-room-2c1a6';
+  const prompt =
+    `Classify the Indian household/roommate expense "${normalized}" ` +
+    `(which may be in English, Hindi, Hinglish/Romanized Hindi, or a common Indian item/brand) ` +
+    `into exactly ONE of these categories: ${AUTO_CATEGORIES.join(', ')}. ` +
+    'Note: raw ingredients/fruits/vegetables/spices/water/kirana items = Groceries; ' +
+    'cooked meals/lunch/dinner/thali/tiffin/restaurant = Food; ' +
+    'fast food/pizza/burger/rolls/momos/samosa/chai/coffee/chips/snacks = Snacks; ' +
+    'medicines/doctor/pharmacy/checkup = Health; ' +
+    'clothes/footwear/personal shopping/bedding = Shopping; ' +
+    'laptop/phone/charger/appliances/bulbs = Electronics; ' +
+    'plumber/electrician/repairs/hardware = Maintenance; ' +
+    'books/notes/xerox/printouts/tuition/office supplies/desk/courier = Stationery; ' +
+    'gym/protein/sports/turf/yoga = Fitness; ' +
+    'weekend trips/flights/trains/hotel stays = Trips; ' +
+    'cleaning supplies/maid/laundry/toiletries = Cleaning; ' +
+    'electricity/gas/wifi/recharge/bills = Utilities; ' +
+    'room rent/maintenance/PG = Rent; ' +
+    'auto/cab/metro/petrol/travel = Transport; ' +
+    'movies/OTT/games/outing = Entertainment. ' +
+    'Always choose the most relevant category from that exact list (use Other only if none fit). ' +
+    'Reply with only the single category name and nothing else.';
+
+  for (const modelName of ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']) {
+    try {
+      const url = `https://aiplatform.googleapis.com/v1/projects/${projectId}/locations/global/publishers/google/models/${modelName}:generateContent`;
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          contents: [{ role: 'user', parts: [{ text: prompt }] }],
+          generationConfig: { temperature: 0, maxOutputTokens: 64 },
+        }),
+      });
+      if (!resp.ok) continue;
+      const json = (await resp.json()) as any;
+      const text = (
+        json?.candidates?.[0]?.content?.parts?.[0]?.text || ''
+      )
+        .trim()
+        .toLowerCase();
+      for (const cat of AUTO_CATEGORIES) {
+        if (cat === 'Other') continue;
+        if (text === cat.toLowerCase() || text.includes(cat.toLowerCase())) {
+          return cat;
+        }
+      }
+      return 'Other';
+    } catch {
+      // Try fallback model
+    }
+  }
+  return 'Other';
+}
+
+export const onRoomAutoCategorize = functions
+  .runWith({ timeoutSeconds: 540, memory: '512MB' })
+  .firestore.document('rooms/{roomId}')
+  .onUpdate(async (
+    change: functions.Change<admin.firestore.DocumentSnapshot>,
+    ctx: functions.EventContext,
+  ) => {
+    const before = change.before.data() || {};
+    const after = change.after.data() || {};
+
+    // Only run once when autoCategorizedAt transitions from unset -> set
+    if (before.autoCategorizedAt || !after.autoCategorizedAt) {
+      return;
+    }
+
+    const roomId = ctx.params.roomId as string;
+    const expensesSnap = await db
+      .collection('rooms')
+      .doc(roomId)
+      .collection('expenses')
+      .where('category', '==', 'Other')
+      .get();
+
+    if (expensesSnap.empty) return;
+
+    const sessionCache = new Map<string, string>();
+    let cachedToken: string | null = null;
+    const updates: Array<{ id: string; category: string }> = [];
+
+    for (const doc of expensesSnap.docs) {
+      const desc = ((doc.data().description as string) || '').trim();
+      const normalized = desc.toLowerCase().replace(/\s+/g, ' ');
+      if (normalized.length < 2) continue;
+
+      let cat = sessionCache.get(normalized) || 'Other';
+
+      // 1. Built-in keywords
+      if (cat === 'Other') {
+        cat = matchKeywordCategory(normalized);
+      }
+
+      // 2. Room override + global product_categories DB
+      const docId = toProductDocId(normalized);
+      if (cat === 'Other' && docId.length >= 2) {
+        try {
+          const overrideDoc = await db
+            .collection('rooms')
+            .doc(roomId)
+            .collection('category_overrides')
+            .doc(docId)
+            .get();
+          const overrideCat = overrideDoc.data()?.category as string | undefined;
+          if (overrideCat && AUTO_CATEGORIES.includes(overrideCat) && overrideCat !== 'Other') {
+            cat = overrideCat;
+          }
+        } catch {}
+      }
+
+      if (cat === 'Other' && docId.length >= 2) {
+        try {
+          const globalDoc = await db
+            .collection('product_categories')
+            .doc(docId)
+            .get();
+          const globalCat = globalDoc.data()?.category as string | undefined;
+          if (globalCat && AUTO_CATEGORIES.includes(globalCat) && globalCat !== 'Other') {
+            cat = globalCat;
+          }
+        } catch {}
+      }
+
+      // 3. AI fallback if still 'Other'
+      if (
+        cat === 'Other' &&
+        normalized.length <= 40 &&
+        /[a-zA-Z\u0900-\u097F]{2,}/.test(normalized)
+      ) {
+        if (!cachedToken) {
+          try {
+            const tokenObj = await admin.credential
+              .applicationDefault()
+              .getAccessToken();
+            cachedToken = tokenObj.access_token;
+          } catch {}
+        }
+        if (cachedToken) {
+          cat = await classifyWithVertexAiServer(normalized, cachedToken);
+          if (cat !== 'Other' && docId.length >= 2 && normalized.length <= 60) {
+            try {
+              await db
+                .collection('product_categories')
+                .doc(docId)
+                .set(
+                  {
+                    name: normalized,
+                    category: cat,
+                    source: 'ai',
+                    updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                  },
+                  { merge: true },
+                );
+            } catch {}
+          }
+        }
+      }
+
+      sessionCache.set(normalized, cat);
+      if (cat !== 'Other') {
+        updates.push({ id: doc.id, category: cat });
+      }
+    }
+
+    // Batch-update expenses (only `category` + `autoCategorizedAt` -> no audit logs, no push notifications)
+    const col = db.collection('rooms').doc(roomId).collection('expenses');
+    for (let i = 0; i < updates.length; i += 400) {
+      const chunk = updates.slice(i, i + 400);
+      const batch = db.batch();
+      for (const u of chunk) {
+        batch.update(col.doc(u.id), {
+          category: u.category,
+          autoCategorizedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      }
+      await batch.commit();
+    }
+  });

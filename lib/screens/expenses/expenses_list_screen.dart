@@ -1,4 +1,6 @@
 import 'dart:async'; // Added for Timer
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:intl/intl.dart';
 
 import 'package:flutter/material.dart';
@@ -44,17 +46,49 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
   Timer? _debounce;
+  bool _isAutoCategorizing = false;
+  bool _autoCategorizeTriggered = false;
 
   late final FirestoreService _fs;
   late final Stream<Map<String, dynamic>?> _roomStream;
-  late final Stream<List<Map<String, dynamic>>> _expensesStream;
+  late Stream<List<Map<String, dynamic>>> _expensesStream;
+  int? _expenseLimit = 60;
+  double? _serverTotal;
+  int _lastLoadedCount = -1;
 
   @override
   void initState() {
     super.initState();
     _fs = FirestoreService();
     _roomStream = _fs.streamRoomById(widget.roomId);
-    _expensesStream = _fs.expensesForRoom(widget.roomId);
+    _expensesStream = _fs.expensesForRoom(widget.roomId, limit: _expenseLimit);
+    _refreshServerTotal();
+  }
+
+  Future<void> _refreshServerTotal() async {
+    final total = await _fs.getRoomExpensesTotal(widget.roomId);
+    if (mounted && total != null) {
+      setState(() => _serverTotal = total);
+    }
+  }
+
+  void _loadMoreExpenses() {
+    if (_expenseLimit == null) return;
+    setState(() {
+      _expenseLimit = _expenseLimit! + 100;
+      _expensesStream = _fs.expensesForRoom(
+        widget.roomId,
+        limit: _expenseLimit,
+      );
+    });
+  }
+
+  void _ensureAllExpensesLoaded() {
+    if (_expenseLimit == null) return;
+    setState(() {
+      _expenseLimit = null;
+      _expensesStream = _fs.expensesForRoom(widget.roomId);
+    });
   }
 
   @override
@@ -67,6 +101,9 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
   void _onSearchChanged(String query) {
     if (_debounce?.isActive ?? false) _debounce!.cancel();
     _debounce = Timer(const Duration(milliseconds: 300), () {
+      if (query.trim().isNotEmpty) {
+        _ensureAllExpensesLoaded();
+      }
       setState(() {
         _searchQuery = query;
       });
@@ -303,6 +340,18 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                 return const Center(child: CircularProgressIndicator());
               }
               final data = snap.data ?? [];
+              if (data.length != _lastLoadedCount) {
+                _lastLoadedCount = data.length;
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _refreshServerTotal();
+                });
+              }
+              if ((_searchQuery.isNotEmpty || _hasActiveFilters) &&
+                  _expenseLimit != null) {
+                WidgetsBinding.instance.addPostFrameCallback((_) {
+                  if (mounted) _ensureAllExpensesLoaded();
+                });
+              }
               final allExpenses = data
                   .map((m) => Expense.fromMap(m, m['id']))
                   .toList();
@@ -362,6 +411,12 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
               for (final e in expenses) {
                 total += e.amount;
               }
+              final displayTotal =
+                  (_searchQuery.isEmpty &&
+                          !_hasActiveFilters &&
+                          _serverTotal != null)
+                      ? _serverTotal!
+                      : total;
 
               final usedCategoryNames = allExpenses
                   .map((e) => e.category.trim())
@@ -393,15 +448,6 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                           ],
                         ),
                         borderRadius: BorderRadius.circular(20),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Theme.of(
-                              context,
-                            ).colorScheme.primary.withValues(alpha: 0.3),
-                            blurRadius: 20,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
                       ),
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
@@ -432,7 +478,7 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                                 ),
                               ),
                               Text(
-                                total.toStringAsFixed(2),
+                                displayTotal.toStringAsFixed(2),
                                 style: const TextStyle(
                                   color: Colors.white,
                                   fontSize: 32,
@@ -567,6 +613,22 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                       ),
                     ),
 
+                  // One-time Auto-Assign Categories banner for old rooms
+                  if (roomData != null &&
+                      roomData['autoCategorizedAt'] == null &&
+                      !_autoCategorizeTriggered &&
+                      !_isAutoCategorizing &&
+                      allExpenses.any((e) => e.category == 'Other'))
+                    SliverToBoxAdapter(
+                      child: _buildAutoCategorizeBanner(
+                        allExpenses.where((e) => e.category == 'Other').toList(),
+                      ),
+                    )
+                  else if (_isAutoCategorizing)
+                    SliverToBoxAdapter(
+                      child: _buildAutoCategorizingProgressBanner(),
+                    ),
+
                   // Expenses List or Empty State
                   if (expenses.isEmpty)
                     SliverFillRemaining(
@@ -605,7 +667,13 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                     )
                   else
                     SliverPadding(
-                      padding: const EdgeInsets.only(bottom: 80),
+                      padding: EdgeInsets.only(
+                        bottom:
+                            (_expenseLimit != null &&
+                                    allExpenses.length >= _expenseLimit!)
+                                ? 12
+                                : 80,
+                      ),
                       sliver: SliverList(
                         delegate: SliverChildBuilderDelegate((context, i) {
                           final e = expenses[i];
@@ -670,6 +738,24 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                             },
                           );
                         }, childCount: expenses.length),
+                      ),
+                    ),
+                  if (_expenseLimit != null &&
+                      allExpenses.length >= _expenseLimit!)
+                    SliverToBoxAdapter(
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 84),
+                        child: OutlinedButton.icon(
+                          onPressed: _loadMoreExpenses,
+                          icon: const Icon(Icons.expand_more_rounded),
+                          label: const Text('Load older expenses'),
+                          style: OutlinedButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(vertical: 12),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                          ),
+                        ),
                       ),
                     ),
                 ],
@@ -968,6 +1054,154 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
         ),
       ),
     );
+  }
+
+  Widget _buildAutoCategorizeBanner(List<Expense> uncategorized) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEEF2FF),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFC7D2FE)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: primary.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Icon(Icons.auto_fix_high_rounded, color: primary, size: 19),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Auto-Assign Categories',
+                  style: TextStyle(
+                    fontSize: 13.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF1E1B4B),
+                  ),
+                ),
+                Text(
+                  '${uncategorized.length} old expenses can be categorized once.',
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: Color(0xFF4338CA),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton(
+            onPressed: () => _startAutoCategorizeOldExpenses(uncategorized),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: primary,
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              minimumSize: Size.zero,
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(10),
+              ),
+            ),
+            child: const Text(
+              'Auto Assign',
+              style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAutoCategorizingProgressBanner() {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Container(
+      margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEEF2FF),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFC7D2FE)),
+      ),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 16,
+            height: 16,
+            child: CircularProgressIndicator(strokeWidth: 2, color: primary),
+          ),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Text(
+              'Auto-assigning categories to old expenses in background...',
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF312E81),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _startAutoCategorizeOldExpenses(
+    List<Expense> uncategorized,
+  ) async {
+    if (_isAutoCategorizing || uncategorized.isEmpty) return;
+
+    setState(() {
+      _isAutoCategorizing = true;
+      _autoCategorizeTriggered = true;
+    });
+
+    final messenger = ScaffoldMessenger.of(context);
+    final uid = FirebaseAuth.instance.currentUser?.uid;
+
+    // Mark room in Firestore — this triggers the server-side Cloud Function
+    // `onRoomAutoCategorize` so it finishes even if the user closes the app!
+    try {
+      await FirebaseFirestore.instance
+          .collection('rooms')
+          .doc(widget.roomId)
+          .update({
+            'autoCategorizedAt': FieldValue.serverTimestamp(),
+            if (uid != null) 'autoCategorizedBy': uid,
+          });
+      if (mounted) {
+        setState(() => _isAutoCategorizing = false);
+        messenger.showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Auto-assign started! Categories will update in the background even if you close the app.',
+            ),
+            backgroundColor: Colors.green,
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isAutoCategorizing = false;
+          _autoCategorizeTriggered = false;
+        });
+        messenger.showSnackBar(
+          SnackBar(content: Text('Could not start auto-assign: $e')),
+        );
+      }
+    }
   }
 
   Future<void> _openAnalytics() async {
