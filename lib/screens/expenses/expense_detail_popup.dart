@@ -118,26 +118,16 @@ class ExpenseDetailPopup extends StatelessWidget {
                           width: 68,
                           height: 68,
                           decoration: BoxDecoration(
-                            gradient: LinearGradient(
-                              begin: Alignment.topLeft,
-                              end: Alignment.bottomRight,
-                              colors: [
-                                Color(category.colorValue),
-                                Color(
-                                  category.colorValue,
-                                ).withValues(alpha: 0.72),
-                              ],
-                            ),
+                            color: Color(
+                              category.colorValue,
+                            ).withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(18),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Color(
-                                  category.colorValue,
-                                ).withValues(alpha: 0.3),
-                                blurRadius: 12,
-                                offset: const Offset(0, 6),
-                              ),
-                            ],
+                            border: Border.all(
+                              color: Color(
+                                category.colorValue,
+                              ).withValues(alpha: 0.25),
+                              width: 1,
+                            ),
                           ),
                           child: Center(
                             child: Text(

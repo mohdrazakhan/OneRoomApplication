@@ -539,22 +539,64 @@ class _EnhancedRoomSettingsScreenState
     );
   }
 
-  Widget _buildRoomInfoCard(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Theme.of(context).colorScheme.primary,
-            Theme.of(context).colorScheme.secondary,
-          ],
+  BoxDecoration _modernCardDecoration() {
+    return BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(20),
+      border: Border.all(color: const Color(0xFFE2E8F0)),
+      boxShadow: [
+        BoxShadow(
+          color: Colors.black.withValues(alpha: 0.03),
+          blurRadius: 12,
+          offset: const Offset(0, 4),
         ),
-        borderRadius: BorderRadius.circular(20),
+      ],
+    );
+  }
+
+  Widget _buildSectionHeader(IconData icon, String title, {Color? iconColor}) {
+    final primary = iconColor ?? Theme.of(context).colorScheme.primary;
+    return Row(
+      children: [
+        Container(
+          width: 34,
+          height: 34,
+          decoration: BoxDecoration(
+            color: primary.withValues(alpha: 0.12),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Icon(icon, color: primary, size: 18),
+        ),
+        const SizedBox(width: 12),
+        Text(
+          title,
+          style: const TextStyle(
+            fontSize: 16,
+            fontWeight: FontWeight.w700,
+            color: Color(0xFF0F172A),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildRoomInfoCard(BuildContext context) {
+    final memberCount = widget.room.members.length;
+    final memberLabel = memberCount == 1 ? '1 member' : '$memberCount members';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF6366F1), Color(0xFF4F46E5)],
+        ),
+        borderRadius: BorderRadius.circular(22),
         boxShadow: [
           BoxShadow(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
+            color: const Color(0xFF6366F1).withValues(alpha: 0.25),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
@@ -563,32 +605,42 @@ class _EnhancedRoomSettingsScreenState
           // Room Photo
           Stack(
             children: [
-              CircleAvatar(
-                radius: 50,
-                backgroundColor: Colors.white.withValues(alpha: 0.2),
-                child:
-                    widget.room.photoUrl != null &&
-                        widget.room.photoUrl!.isNotEmpty
-                    ? ClipOval(
-                        child: SafeWebImage(
-                          widget.room.photoUrl!,
-                          width: 100,
-                          height: 100,
-                          fit: BoxFit.cover,
-                          errorBuilder: (context, error, stackTrace) {
-                            return const Icon(
-                              Icons.home_rounded,
-                              size: 50,
-                              color: Colors.white,
-                            );
-                          },
+              Container(
+                padding: const EdgeInsets.all(3),
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  border: Border.all(
+                    color: Colors.white.withValues(alpha: 0.35),
+                    width: 2,
+                  ),
+                ),
+                child: CircleAvatar(
+                  radius: 42,
+                  backgroundColor: Colors.white.withValues(alpha: 0.18),
+                  child:
+                      widget.room.photoUrl != null &&
+                          widget.room.photoUrl!.isNotEmpty
+                      ? ClipOval(
+                          child: SafeWebImage(
+                            widget.room.photoUrl!,
+                            width: 84,
+                            height: 84,
+                            fit: BoxFit.cover,
+                            errorBuilder: (context, error, stackTrace) {
+                              return const Icon(
+                                Icons.home_rounded,
+                                size: 42,
+                                color: Colors.white,
+                              );
+                            },
+                          ),
+                        )
+                      : const Icon(
+                          Icons.home_rounded,
+                          size: 42,
+                          color: Colors.white,
                         ),
-                      )
-                    : const Icon(
-                        Icons.home_rounded,
-                        size: 50,
-                        color: Colors.white,
-                      ),
+                ),
               ),
               if (_isUploadingPhoto)
                 Positioned.fill(
@@ -608,15 +660,22 @@ class _EnhancedRoomSettingsScreenState
                 child: GestureDetector(
                   onTap: _uploadRoomPhoto,
                   child: Container(
-                    padding: const EdgeInsets.all(8),
-                    decoration: const BoxDecoration(
+                    padding: const EdgeInsets.all(7),
+                    decoration: BoxDecoration(
                       color: Colors.white,
                       shape: BoxShape.circle,
+                      boxShadow: [
+                        BoxShadow(
+                          color: Colors.black.withValues(alpha: 0.12),
+                          blurRadius: 6,
+                          offset: const Offset(0, 2),
+                        ),
+                      ],
                     ),
-                    child: Icon(
-                      Icons.camera_alt,
-                      color: Theme.of(context).colorScheme.primary,
-                      size: 20,
+                    child: const Icon(
+                      Icons.camera_alt_rounded,
+                      color: Color(0xFF4F46E5),
+                      size: 16,
                     ),
                   ),
                 ),
@@ -624,9 +683,8 @@ class _EnhancedRoomSettingsScreenState
             ],
           ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Room Name
           // Room Name
           Row(
             mainAxisAlignment: MainAxisAlignment.center,
@@ -638,72 +696,102 @@ class _EnhancedRoomSettingsScreenState
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(
                     color: Colors.white,
-                    fontSize: 28,
-                    fontWeight: FontWeight.bold,
+                    fontSize: 22,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.3,
                   ),
                   textAlign: TextAlign.center,
                 ),
               ),
-              const SizedBox(width: 8),
               if (widget.room.createdBy ==
-                  FirebaseAuth.instance.currentUser?.uid)
+                  FirebaseAuth.instance.currentUser?.uid) ...[
+                const SizedBox(width: 8),
                 GestureDetector(
                   onTap: _changeRoomName,
                   child: Container(
-                    padding: const EdgeInsets.all(4),
+                    padding: const EdgeInsets.all(6),
                     decoration: BoxDecoration(
                       color: Colors.white.withValues(alpha: 0.2),
                       shape: BoxShape.circle,
                     ),
                     child: const Icon(
-                      Icons.edit,
+                      Icons.edit_rounded,
                       color: Colors.white,
-                      size: 16,
+                      size: 14,
                     ),
                   ),
                 ),
-            ],
-          ),
-
-          const SizedBox(height: 8),
-
-          // Member Count
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.people_rounded, color: Colors.white, size: 20),
-                const SizedBox(width: 8),
-                Text(
-                  '${widget.room.members.length} members',
-                  style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
               ],
-            ),
+            ],
           ),
 
           const SizedBox(height: 12),
 
-          // Currency Badge
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Text(
-              'Currency: ${widget.room.currency}',
-              style: const TextStyle(color: Colors.white, fontSize: 14),
-            ),
+          // Compact metadata pill row
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            alignment: WrapAlignment.center,
+            children: [
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.people_rounded,
+                      color: Colors.white,
+                      size: 15,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      memberLabel,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 6,
+                ),
+                decoration: BoxDecoration(
+                  color: Colors.white.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(
+                      Icons.payments_outlined,
+                      color: Colors.white,
+                      size: 15,
+                    ),
+                    const SizedBox(width: 6),
+                    Text(
+                      'Currency: ${widget.room.currency}',
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
         ],
       ),
@@ -711,9 +799,9 @@ class _EnhancedRoomSettingsScreenState
   }
 
   Widget _buildExpenditureCard(BuildContext context) {
+    final primary = Theme.of(context).colorScheme.primary;
     return GestureDetector(
       onTap: () {
-        // Navigate to analytics screen
         Navigator.push(
           context,
           MaterialPageRoute(
@@ -723,33 +811,13 @@ class _EnhancedRoomSettingsScreenState
       },
       child: Container(
         padding: const EdgeInsets.all(20),
-        decoration: BoxDecoration(
-          color: Colors.white,
-          borderRadius: BorderRadius.circular(16),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withValues(alpha: 0.05),
-              blurRadius: 10,
-              offset: const Offset(0, 4),
-            ),
-          ],
-        ),
+        decoration: _modernCardDecoration(),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Row(
-              children: [
-                Icon(
-                  Icons.account_balance_wallet,
-                  color: Theme.of(context).colorScheme.primary,
-                  size: 24,
-                ),
-                const SizedBox(width: 12),
-                const Text(
-                  'Total Expenditure',
-                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
-                ),
-              ],
+            _buildSectionHeader(
+              Icons.account_balance_wallet_rounded,
+              'Total Expenditure',
             ),
             const SizedBox(height: 16),
             Row(
@@ -761,45 +829,55 @@ class _EnhancedRoomSettingsScreenState
                     Text(
                       '${widget.room.currency}${_totalExpenditure.toStringAsFixed(2)}',
                       style: TextStyle(
-                        fontSize: 32,
-                        fontWeight: FontWeight.bold,
-                        color: Theme.of(context).colorScheme.primary,
+                        fontSize: 30,
+                        fontWeight: FontWeight.w800,
+                        color: primary,
+                        letterSpacing: -0.5,
                       ),
                     ),
                     const SizedBox(height: 4),
                     Text(
                       '$_totalTransactions transactions',
-                      style: TextStyle(fontSize: 14, color: Colors.grey[600]),
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xFF64748B),
+                        fontWeight: FontWeight.w500,
+                      ),
                     ),
                   ],
                 ),
-                Icon(Icons.trending_up, color: Colors.green[600], size: 48),
+                Container(
+                  width: 48,
+                  height: 48,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10B981).withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(14),
+                  ),
+                  child: const Icon(
+                    Icons.trending_up_rounded,
+                    color: Color(0xFF059669),
+                    size: 26,
+                  ),
+                ),
               ],
             ),
-            const SizedBox(height: 12),
-            // Tap to view details hint
+            const SizedBox(height: 14),
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 9),
               decoration: BoxDecoration(
-                color: Theme.of(
-                  context,
-                ).colorScheme.primary.withValues(alpha: 0.1),
-                borderRadius: BorderRadius.circular(8),
+                color: primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(
-                    Icons.touch_app,
-                    size: 16,
-                    color: Theme.of(context).colorScheme.primary,
-                  ),
+                  Icon(Icons.analytics_outlined, size: 16, color: primary),
                   const SizedBox(width: 8),
                   Text(
                     'Tap to view detailed analytics',
                     style: TextStyle(
-                      fontSize: 12,
-                      color: Theme.of(context).colorScheme.primary,
+                      fontSize: 12.5,
+                      color: primary,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
@@ -814,46 +892,52 @@ class _EnhancedRoomSettingsScreenState
 
   Widget _buildSettingsSection(BuildContext context, bool isCreator) {
     return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
+      decoration: _modernCardDecoration(),
       child: Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(20),
         clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+              child: _buildSectionHeader(
+                Icons.tune_rounded,
                 'Room Settings',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
             ),
-            const Divider(height: 1),
-
+            const Divider(height: 1, color: Color(0xFFF1F5F9)),
             ListTile(
-              leading: const Icon(Icons.edit),
-              title: const Text('Change Room Name'),
-              trailing: const Icon(Icons.chevron_right),
+              leading: const Icon(Icons.edit_outlined, color: Color(0xFF475569)),
+              title: const Text(
+                'Change Room Name',
+                style: TextStyle(fontWeight: FontWeight.w500),
+              ),
+              trailing: const Icon(
+                Icons.chevron_right_rounded,
+                color: Color(0xFF94A3B8),
+              ),
               onTap: _changeRoomName,
             ),
-
-            const Divider(height: 1),
-
+            const Divider(height: 1, color: Color(0xFFF1F5F9)),
             ListTile(
-              leading: const Icon(Icons.attach_money),
-              title: const Text('Change Currency'),
-              subtitle: Text('Current: ${widget.room.currency}'),
-              trailing: const Icon(Icons.chevron_right),
+              leading: const Icon(
+                Icons.currency_exchange_rounded,
+                color: Color(0xFF475569),
+              ),
+              title: const Text(
+                'Change Currency',
+                style: TextStyle(fontWeight: FontWeight.w500),
+              ),
+              subtitle: Text(
+                'Current: ${widget.room.currency}',
+                style: const TextStyle(color: Color(0xFF64748B), fontSize: 12.5),
+              ),
+              trailing: const Icon(
+                Icons.chevron_right_rounded,
+                color: Color(0xFF94A3B8),
+              ),
               onTap: _changeCurrency,
             ),
           ],
@@ -864,47 +948,55 @@ class _EnhancedRoomSettingsScreenState
 
   Widget _buildExportSection(BuildContext context) {
     return Container(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
+      decoration: _modernCardDecoration(),
       child: Material(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        color: Colors.transparent,
+        borderRadius: BorderRadius.circular(20),
         clipBehavior: Clip.antiAlias,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Padding(
-              padding: EdgeInsets.all(20),
-              child: Text(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 18, 20, 14),
+              child: _buildSectionHeader(
+                Icons.file_download_outlined,
                 'Export Summary',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
             ),
-            const Divider(height: 1),
-
+            const Divider(height: 1, color: Color(0xFFF1F5F9)),
             ListTile(
-              leading: Icon(Icons.picture_as_pdf, color: Colors.red[700]),
-              title: const Text('Export as PDF'),
-              subtitle: const Text('View-only document'),
-              trailing: const Icon(Icons.share),
+              leading: Icon(Icons.picture_as_pdf_rounded, color: Colors.red[700]),
+              title: const Text(
+                'Export as PDF',
+                style: TextStyle(fontWeight: FontWeight.w500),
+              ),
+              subtitle: const Text(
+                'View-only document',
+                style: TextStyle(color: Color(0xFF64748B), fontSize: 12.5),
+              ),
+              trailing: const Icon(
+                Icons.share_rounded,
+                size: 20,
+                color: Color(0xFF64748B),
+              ),
               onTap: _exportToPDF,
             ),
-
-            const Divider(height: 1),
-
+            const Divider(height: 1, color: Color(0xFFF1F5F9)),
             ListTile(
-              leading: Icon(Icons.table_chart, color: Colors.green[700]),
-              title: const Text('Export as Excel'),
-              subtitle: const Text('View-only spreadsheet'),
-              trailing: const Icon(Icons.share),
+              leading: Icon(Icons.table_chart_rounded, color: Colors.green[700]),
+              title: const Text(
+                'Export as Excel',
+                style: TextStyle(fontWeight: FontWeight.w500),
+              ),
+              subtitle: const Text(
+                'View-only spreadsheet',
+                style: TextStyle(color: Color(0xFF64748B), fontSize: 12.5),
+              ),
+              trailing: const Icon(
+                Icons.share_rounded,
+                size: 20,
+                color: Color(0xFF64748B),
+              ),
               onTap: _exportToExcel,
             ),
           ],
@@ -1317,102 +1409,118 @@ class _EnhancedRoomSettingsScreenState
     final shareCode = widget.room.joinCode.trim().isNotEmpty
         ? widget.room.joinCode.trim().toUpperCase()
         : widget.room.id;
+    final primary = Theme.of(context).colorScheme.primary;
     return Container(
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
-      ),
+      decoration: _modernCardDecoration(),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          _buildSectionHeader(Icons.person_add_rounded, 'Invite Roommates'),
+          const SizedBox(height: 18),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFF8FAFC),
+                borderRadius: BorderRadius.circular(18),
+                border: Border.all(color: const Color(0xFFE2E8F0)),
+              ),
+              child: QrImageView(
+                data: DeepLinkService().createRoomInviteLink(widget.room.id),
+                version: QrVersions.auto,
+                size: 132,
+                backgroundColor: Colors.white,
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
+          Center(
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+              decoration: BoxDecoration(
+                color: primary.withValues(alpha: 0.08),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: SelectableText(
+                shareCode,
+                style: TextStyle(
+                  fontSize: 19,
+                  fontFamily: 'monospace',
+                  fontWeight: FontWeight.w800,
+                  letterSpacing: 3.5,
+                  color: primary,
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 14),
           Row(
             children: [
-              Icon(
-                Icons.person_add_rounded,
-                color: Theme.of(context).colorScheme.primary,
+              Expanded(
+                child: OutlinedButton.icon(
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: shareCode));
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Room code copied to clipboard!'),
+                        backgroundColor: Colors.green,
+                        behavior: SnackBarBehavior.floating,
+                        duration: Duration(seconds: 2),
+                      ),
+                    );
+                  },
+                  icon: const Icon(Icons.content_copy_rounded, size: 17),
+                  label: const Text('Copy Code'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: primary,
+                    side: BorderSide(color: primary.withValues(alpha: 0.3)),
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
               ),
-              const SizedBox(width: 12),
-              const Text(
-                'Invite Roommates',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              const SizedBox(width: 10),
+              Expanded(
+                child: ElevatedButton.icon(
+                  onPressed: () {
+                    final inviteLink = DeepLinkService()
+                        .createRoomInviteLink(widget.room.id);
+                    final message =
+                        'Join my room "${widget.room.name}" on One Room! 🏠\n\n'
+                        'Tap to join (opens One Room or Play Store):\n'
+                        '$inviteLink\n\n'
+                        'Or enter Room Code in the app: $shareCode';
+                    Share.share(message, subject: 'Join my One Room group!');
+                  },
+                  icon: const Icon(Icons.share_rounded, size: 17),
+                  label: const Text('Share Invite'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: primary,
+                    foregroundColor: Colors.white,
+                    elevation: 0,
+                    padding: const EdgeInsets.symmetric(vertical: 11),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                ),
               ),
             ],
-          ),
-          const SizedBox(height: 16),
-          Center(
-            child: QrImageView(
-              data: DeepLinkService().createRoomInviteLink(widget.room.id),
-              version: QrVersions.auto,
-              size: 120,
-              backgroundColor: Colors.white,
-            ),
           ),
           const SizedBox(height: 12),
-          Center(
-            child: SelectableText(
-              shareCode,
-              style: const TextStyle(
-                fontSize: 20,
-                fontFamily: 'monospace',
-                fontWeight: FontWeight.bold,
-                letterSpacing: 3,
+          const Center(
+            child: Text(
+              'Scan the QR code or share the room code to invite roommates.',
+              style: TextStyle(
+                color: Color(0xFF64748B),
+                fontSize: 12.5,
+                height: 1.4,
               ),
+              textAlign: TextAlign.center,
             ),
-          ),
-          const SizedBox(height: 8),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              IconButton(
-                icon: const Icon(Icons.content_copy_rounded),
-                onPressed: () {
-                  Clipboard.setData(ClipboardData(text: shareCode));
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(
-                      content: Text('Room code copied to clipboard!'),
-                      backgroundColor: Colors.green,
-                      behavior: SnackBarBehavior.floating,
-                      duration: Duration(seconds: 2),
-                    ),
-                  );
-                },
-                color: Theme.of(context).colorScheme.primary,
-                tooltip: 'Copy code',
-              ),
-              IconButton(
-                icon: const Icon(Icons.share_rounded),
-                onPressed: () {
-                  final inviteLink = DeepLinkService()
-                      .createRoomInviteLink(widget.room.id);
-                  final message =
-                      'Join my room "${widget.room.name}" on One Room! 🏠\n\n'
-                      'Tap to join (opens One Room or Play Store):\n'
-                      '$inviteLink\n\n'
-                      'Or enter Room Code in the app: $shareCode';
-                  Share.share(message, subject: 'Join my One Room group!');
-                },
-                color: Theme.of(context).colorScheme.primary,
-                tooltip: 'Share code',
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Scan the QR code or use the room code to join and sync all data.',
-            style: TextStyle(
-              color: Colors.grey.shade600,
-              fontSize: 14,
-              height: 1.5,
-            ),
-            textAlign: TextAlign.center,
           ),
         ],
       ),

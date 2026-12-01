@@ -200,7 +200,7 @@ class ExpenseCategory {
   static const categories = [
     ExpenseCategory(name: 'Food', icon: '🍽️', colorValue: 0xFFFF7043),
     ExpenseCategory(name: 'Snacks', icon: '🍕', colorValue: 0xFFEA580C),
-    ExpenseCategory(name: 'Groceries', icon: '🥬', colorValue: 0xFF43A047),
+    ExpenseCategory(name: 'Groceries', icon: '🛒', colorValue: 0xFF43A047),
     ExpenseCategory(name: 'Utilities', icon: '⚡', colorValue: 0xFFF59E0B),
     ExpenseCategory(name: 'Rent', icon: '🏡', colorValue: 0xFF3B82F6),
     ExpenseCategory(name: 'Transport', icon: '🚕', colorValue: 0xFF8B5CF6),
