@@ -19,6 +19,7 @@ import '../../services/expense_export_service.dart';
 import 'expense_analytics_screen.dart';
 import '../../widgets/premium_avatar_wrapper.dart';
 import '../../widgets/ad_banner_widget.dart';
+import '../../widgets/video_ad_dialog.dart';
 // import 'package:flutter_dynamic_icon/flutter_dynamic_icon.dart'; // Removed for automatic switching
 
 class EnhancedRoomSettingsScreen extends StatefulWidget {
@@ -402,104 +403,72 @@ class _EnhancedRoomSettingsScreenState
     }
   }
 
-  Future<void> _exportToPDF() async {
+  Future<void> _exportToPDF() => _exportReport(isPdf: true);
+
+  Future<void> _exportToExcel() => _exportReport(isPdf: false);
+
+  Future<void> _exportReport({required bool isPdf}) async {
     final subService = Provider.of<SubscriptionService>(context, listen: false);
     if (!subService.isPremium) {
       Navigator.pushNamed(context, '/subscription');
       return;
     }
 
-    try {
-      // Show loading
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => const Center(child: CircularProgressIndicator()),
-      );
+    await showVideoAd(
+      context,
+      onComplete: () async {
+        if (!mounted) return;
+        try {
+          showDialog(
+            context: context,
+            barrierDismissible: false,
+            builder: (context) =>
+                const Center(child: CircularProgressIndicator()),
+          );
 
-      // Get all expenses
-      final expenses = await _firestoreService
-          .getExpenses(widget.room.id)
-          .first;
+          final expenses = await _firestoreService
+              .getExpenses(widget.room.id)
+              .first;
 
-      // Create member names map
-      final memberNames = <String, String>{};
-      for (final uid in widget.room.members) {
-        memberNames[uid] = _getMemberDisplayName(uid);
-      }
+          final memberNames = <String, String>{};
+          for (final uid in widget.room.members) {
+            memberNames[uid] = _getMemberDisplayName(uid);
+          }
 
-      // Generate PDF
-      await ExpenseExportService.generateAndSharePDF(
-        expenses: expenses,
-        roomName: widget.room.name,
-        currency: widget.room.currency,
-        memberNames: memberNames,
-      );
+          if (isPdf) {
+            await ExpenseExportService.generateAndSharePDF(
+              expenses: expenses,
+              roomName: widget.room.name,
+              currency: widget.room.currency,
+              memberNames: memberNames,
+            );
+          } else {
+            await ExpenseExportService.generateAndShareExcel(
+              expenses: expenses,
+              roomName: widget.room.name,
+              currency: widget.room.currency,
+              memberNames: memberNames,
+            );
+          }
 
-      if (mounted) {
-        Navigator.pop(context); // Close loading dialog
-      }
-    } catch (e) {
-      if (mounted) {
-        Navigator.pop(context); // Close loading dialog
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error generating PDF: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    }
-  }
-
-  Future<void> _exportToExcel() async {
-    final subService = Provider.of<SubscriptionService>(context, listen: false);
-    if (!subService.isPremium) {
-      Navigator.pushNamed(context, '/subscription');
-      return;
-    }
-
-    try {
-      // Show loading
-      showDialog(
-        context: context,
-        barrierDismissible: false,
-        builder: (context) => const Center(child: CircularProgressIndicator()),
-      );
-
-      // Get all expenses
-      final expenses = await _firestoreService
-          .getExpenses(widget.room.id)
-          .first;
-
-      // Create member names map
-      final memberNames = <String, String>{};
-      for (final uid in widget.room.members) {
-        memberNames[uid] = _getMemberDisplayName(uid);
-      }
-
-      // Generate Excel
-      await ExpenseExportService.generateAndShareExcel(
-        expenses: expenses,
-        roomName: widget.room.name,
-        currency: widget.room.currency,
-        memberNames: memberNames,
-      );
-
-      if (mounted) {
-        Navigator.pop(context); // Close loading dialog
-      }
-    } catch (e) {
-      if (mounted) {
-        Navigator.pop(context); // Close loading dialog
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Error generating Excel: $e'),
-            backgroundColor: Colors.red,
-          ),
-        );
-      }
-    }
+          if (mounted) {
+            Navigator.pop(context); // Close loading dialog
+          }
+        } catch (e) {
+          if (mounted) {
+            Navigator.pop(context); // Close loading dialog
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  'Error generating ${isPdf ? 'PDF' : 'Excel'}: $e',
+                ),
+                backgroundColor: Colors.red,
+              ),
+            );
+          }
+        }
+      },
+    );
   }
 
   @override

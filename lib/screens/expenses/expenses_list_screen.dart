@@ -249,12 +249,18 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                     ),
                   );
                 } else if (value == 'activity') {
-                  Navigator.push(
+                  showVideoAd(
                     context,
-                    MaterialPageRoute(
-                      builder: (_) =>
-                          ExpenseAuditLogScreen(roomId: widget.roomId),
-                    ),
+                    onComplete: () {
+                      if (!mounted) return;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) =>
+                              ExpenseAuditLogScreen(roomId: widget.roomId),
+                        ),
+                      );
+                    },
                   );
                 } else if (value == 'export') {
                   _handleExport(context);
@@ -903,12 +909,8 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
       return;
     }
 
-    // Show video ad first, then show export options
     if (!context.mounted) return;
-    await showVideoAd(context, onComplete: () async {
-      if (!mounted) return;
-      await _showExportOptions(context);
-    });
+    await _showExportOptions(context);
   }
 
   Future<void> _showExportOptions(BuildContext context) async {
@@ -945,7 +947,13 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                 onTap: () async {
                   Navigator.pop(ctx);
                   if (!mounted) return;
-                  await _performExport(context, isPdf: true);
+                  await showVideoAd(
+                    context,
+                    onComplete: () async {
+                      if (!mounted) return;
+                      await _performExport(context, isPdf: true);
+                    },
+                  );
                 },
               ),
               ListTile(
@@ -954,7 +962,13 @@ class _ExpensesListScreenState extends State<ExpensesListScreen> {
                 onTap: () async {
                   Navigator.pop(ctx);
                   if (!mounted) return;
-                  await _performExport(context, isPdf: false);
+                  await showVideoAd(
+                    context,
+                    onComplete: () async {
+                      if (!mounted) return;
+                      await _performExport(context, isPdf: false);
+                    },
+                  );
                 },
               ),
               const SizedBox(height: 20),
