@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../models/community_profile.dart';
 import '../../models/market_item.dart';
 import '../../services/community_service.dart';
+import '../../widgets/safe_web_image.dart';
 import 'post_market_item_sheet.dart';
 
 class MarketItemDetailScreen extends StatefulWidget {
@@ -421,7 +422,7 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
                 onPageChanged: (idx) => setDialogState(() => activeIndex = idx),
                 itemBuilder: (_, index) => InteractiveViewer(
                   child: Center(
-                    child: Image.network(
+                    child: SafeWebImage(
                       images[index],
                       fit: BoxFit.contain,
                       errorBuilder: (_, __, ___) => const Icon(
@@ -550,7 +551,7 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
                                 setState(() => _currentPage = idx),
                             itemBuilder: (_, index) => GestureDetector(
                               onTap: () => _openFullScreenImage(images, index),
-                              child: Image.network(
+                              child: SafeWebImage(
                                 images[index],
                                 fit: BoxFit.cover,
                                 errorBuilder: (_, __, ___) => Container(
@@ -969,7 +970,7 @@ class _MarketItemDetailScreenState extends State<MarketItemDetailScreen> {
                           backgroundImage:
                               (item.sellerAvatar != null &&
                                   item.sellerAvatar!.isNotEmpty)
-                              ? NetworkImage(item.sellerAvatar!)
+                              ? cachedImageProvider(item.sellerAvatar!)
                               : null,
                           child:
                               (item.sellerAvatar == null ||

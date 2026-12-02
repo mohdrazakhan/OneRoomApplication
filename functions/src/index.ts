@@ -34,15 +34,18 @@ const DEAD_TOKEN_CODES = new Set([
   'messaging/invalid-registration-token',
 ]);
 
-// Helper: fetch FCM tokens + doc refs for a user (so dead tokens can be pruned)
+// Helper: fetch deduplicated FCM tokens + doc refs for a user (so dead tokens can be pruned)
 async function getUserTokenEntries(uid: string): Promise<TokenEntry[]> {
   const snap = await db.collection('users').doc(uid).collection('tokens').get();
-  return snap.docs
-    .map((d: admin.firestore.QueryDocumentSnapshot) => ({
-      token: (d.data().token as string) || '',
-      ref: d.ref,
-    }))
-    .filter((e: TokenEntry) => Boolean(e.token));
+  const seen = new Set<string>();
+  const entries: TokenEntry[] = [];
+  for (const d of snap.docs) {
+    const token = (d.data().token as string) || '';
+    if (!token || seen.has(token)) continue;
+    seen.add(token);
+    entries.push({ token, ref: d.ref });
+  }
+  return entries;
 }
 
 async function pruneDeadTokensFromResponse(
@@ -229,6 +232,7 @@ export const onDirectMessageCreated = functions.firestore
         data: {
           type: 'direct_chat',
           chatId,
+          messageId: snap.id,
           senderUid,
           senderName,
           senderGender,
@@ -254,6 +258,46 @@ export const onDirectMessageCreated = functions.firestore
       await pruneDeadTokensFromResponse(chunk, resp);
     }
     console.log(`💬 Direct message notification sent from ${senderName} to ${recipientUid}`);
+  });
+
+// COMMUNITY FRIEND REQUESTS: on create -> notify recipient via FCM push
+export const onFriendRequestCreated = functions.firestore
+  .document('community_friend_requests/{requestId}')
+  .onCreate(async (snap: admin.firestore.DocumentSnapshot) => {
+    const data = snap.data() as Record<string, any> | undefined;
+    if (!data || data.status !== 'pending') return;
+
+    const toUid = (data.toUid as string) || '';
+    const fromUid = (data.fromUid as string) || '';
+    const fromName = (data.fromName as string) || 'Someone';
+    if (!toUid || toUid === fromUid) return;
+
+    // Respect recipient's notification preferences
+    try {
+      const userDoc = await db.collection('users').doc(toUid).get();
+      const userData = userDoc.data();
+      if (userData) {
+        const pushEnabled = userData.notificationsEnabled ?? true;
+        const communityEnabled = userData.communityNotificationsEnabled ?? true;
+        if (!pushEnabled || !communityEnabled) return;
+      }
+    } catch {}
+
+    const tokenEntries = await getUserTokenEntries(toUid);
+    if (!tokenEntries.length) return;
+
+    await sendToTokens(
+      tokenEntries,
+      '👋 Connection Request',
+      `${fromName} sent you a connection request!`,
+      {
+        type: 'friend_request',
+        roomId: 'community',
+        senderUid: fromUid,
+        senderName: fromName,
+        screen: 'community',
+      },
+    );
   });
 
 // EXPENSES: on create/update/delete -> notify room members except the one who made the change

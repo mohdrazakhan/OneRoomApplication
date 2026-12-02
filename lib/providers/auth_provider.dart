@@ -13,6 +13,7 @@ import 'package:image_picker/image_picker.dart'; // Provides XFile
 import '../models/user_profile.dart';
 import '../screens/auth/login_screen.dart';
 import '../services/local_cache_service.dart';
+import '../services/notification_service.dart';
 import '../utils/image_compressor.dart';
 
 class AuthProvider extends ChangeNotifier {
@@ -60,9 +61,13 @@ class AuthProvider extends ChangeNotifier {
       if (cachedMap != null) {
         profile = UserProfile.fromMap(cachedMap, initialUser.uid);
       }
+      isLoading = false;
+    } else {
+      // Wait for FirebaseAuth's first authStateChanges() emission before
+      // deciding whether the user is signed out (prevents flashing LoginScreen
+      // on cold start while native auth state is hydrating).
+      isLoading = true;
     }
-    // Frame 1 can render immediately for both signed-in and signed-out states.
-    isLoading = false;
 
     // listen to auth state changes
     _authSubscription = _auth.authStateChanges().listen(
@@ -85,7 +90,9 @@ class AuthProvider extends ChangeNotifier {
           // Sync latest profile or create missing profile in background
           unawaited(_loadOrCreateUserProfile(u));
         } else {
-          unawaited(LocalCacheService().clearUserSession(previousUid));
+          if (previousUid != null) {
+            unawaited(LocalCacheService().clearUserSession(previousUid));
+          }
           profile = null;
           isLoading = false;
           notifyListeners();
@@ -290,6 +297,7 @@ class AuthProvider extends ChangeNotifier {
   Future<void> signOut() async {
     LoginScreen.sessionOnboardingSeen = true;
     await LoginScreen.markOnboardingSeen();
+    await NotificationService().removeToken();
     await _auth.signOut();
     firebaseUser = null;
     profile = null;
@@ -842,6 +850,7 @@ class AuthProvider extends ChangeNotifier {
       }
 
       // Sign out immediately after soft-deletion
+      await NotificationService().removeToken();
       await _auth.signOut();
       try {
         await _googleSignIn.signOut();

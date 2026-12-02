@@ -1,7 +1,7 @@
 name: one_room
 description: "A new Flutter project."
 publish_to: 'none'
-version: 2.1.0+9
+version: 2.1.0+10
 
 environment:
   sdk: ^3.9.0
@@ -61,6 +61,7 @@ dependencies:
   geocoding: ^5.0.1
   flutter_image_compress: ^2.5.1
   firebase_ai: ^2.3.0
+  cached_network_image: ^3.4.1
 
 dev_dependencies:
   flutter_test:

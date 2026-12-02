@@ -10,6 +10,7 @@ import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:image_picker/image_picker.dart';
+import '../../widgets/safe_web_image.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:geocoding/geocoding.dart';
 
@@ -204,6 +205,36 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
 
   static const _securityChannel =
       MethodChannel('com.oneroom.app/screen_security');
+  int _lastSeenPoolChatMs = 0;
+
+  Future<void> _loadLastSeenPoolChat() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = 'community_pool_last_seen_${_currentProfile.uid}';
+      final saved = prefs.getInt(key);
+      if (saved != null) {
+        if (mounted) setState(() => _lastSeenPoolChatMs = saved);
+      } else {
+        await _markPoolChatSeen();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _markPoolChatSeen() async {
+    final nowMs = DateTime.now().millisecondsSinceEpoch;
+    if (mounted) {
+      setState(() => _lastSeenPoolChatMs = nowMs);
+    } else {
+      _lastSeenPoolChatMs = nowMs;
+    }
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      await prefs.setInt(
+        'community_pool_last_seen_${_currentProfile.uid}',
+        nowMs,
+      );
+    } catch (_) {}
+  }
 
   @override
   void initState() {
@@ -220,10 +251,18 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
       initialIndex: widget.initialTabIndex.clamp(0, 2),
     );
     _tabController.addListener(() {
+      if (_tabController.index == 0) {
+        _markPoolChatSeen();
+      }
       if (_tabController.index != 0 && _selectedMessageIds.isNotEmpty) {
         setState(() => _selectedMessageIds.clear());
       }
     });
+
+    _loadLastSeenPoolChat();
+    if (_tabController.index == 0) {
+      _markPoolChatSeen();
+    }
 
     // Load persistent theme preference (Light by default)
     _loadThemePreference();
@@ -1736,16 +1775,13 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
     }
 
     return ClipOval(
-      child: Image.network(
+      child: SafeWebImage(
         url,
         width: radius * 2,
         height: radius * 2,
         fit: BoxFit.cover,
         errorBuilder: (context, error, stackTrace) => fallbackInitial(),
-        loadingBuilder: (context, child, loadingProgress) {
-          if (loadingProgress == null) return child;
-          return fallbackInitial();
-        },
+        loadingBuilder: (context, child, loadingProgress) => fallbackInitial(),
       ),
     );
   }
@@ -5302,47 +5338,57 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                   tabs: [
                     Tab(
                       key: _communityTabChatKey,
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.forum_rounded, size: 16),
-                          SizedBox(width: 6),
-                          Text(
-                            'Chat',
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.bold),
-                          ),
-                        ],
+                      child: StreamBuilder<List<CommunityMessage>>(
+                        stream: _communityService.streamPublicMessages(limit: 30),
+                        builder: (context, snap) {
+                          int unread = 0;
+                          if (_tabController.index != 0 &&
+                              _lastSeenPoolChatMs > 0) {
+                            final msgs = snap.data ?? [];
+                            for (final m in msgs) {
+                              if (m.senderUid != _currentProfile.uid &&
+                                  m.timestamp.millisecondsSinceEpoch >
+                                      _lastSeenPoolChatMs) {
+                                unread++;
+                              }
+                            }
+                          }
+                          return _buildTabWithBadge(
+                            icon: Icons.forum_rounded,
+                            label: 'Chat',
+                            count: unread,
+                          );
+                        },
                       ),
                     ),
                     Tab(
                       key: _communityTabMarketKey,
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.shopping_bag_rounded, size: 16),
-                          SizedBox(width: 6),
-                          Text(
-                            'Market',
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.bold),
-                          ),
-                        ],
+                      child: StreamBuilder<int>(
+                        stream: _communityService
+                            .streamTotalUnreadDirectChatsCount(
+                          _currentProfile.uid,
+                          isMarket: true,
+                        ),
+                        builder: (context, snap) => _buildTabWithBadge(
+                          icon: Icons.shopping_bag_rounded,
+                          label: 'Market',
+                          count: snap.data ?? 0,
+                        ),
                       ),
                     ),
                     Tab(
                       key: _communityTabFriendsKey,
-                      child: const Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(Icons.people_alt_rounded, size: 16),
-                          SizedBox(width: 6),
-                          Text(
-                            'Friends',
-                            style: TextStyle(
-                                fontSize: 13, fontWeight: FontWeight.bold),
-                          ),
-                        ],
+                      child: StreamBuilder<int>(
+                        stream: _communityService
+                            .streamTotalUnreadDirectChatsCount(
+                          _currentProfile.uid,
+                          isMarket: false,
+                        ),
+                        builder: (context, snap) => _buildTabWithBadge(
+                          icon: Icons.people_alt_rounded,
+                          label: 'Friends',
+                          count: snap.data ?? 0,
+                        ),
                       ),
                     ),
                   ],
@@ -7047,7 +7093,7 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                       child: item.allImages.length > 1
                           ? _MarketCardImageSlider(images: item.allImages)
                           : (item.imageUrl != null
-                                ? Image.network(
+                                ? SafeWebImage(
                                     item.imageUrl!,
                                     fit: BoxFit.cover,
                                     errorBuilder: (_, __, ___) => const Center(
@@ -7240,39 +7286,76 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                 SizedBox(
                   width: double.infinity,
                   height: 32,
-                  child: item.sellerUid == _currentProfile.uid
-                      ? OutlinedButton.icon(
+                  child: StreamBuilder<int>(
+                    stream: _communityService.streamUnreadForMarketItem(
+                      itemId: item.id,
+                      uid: _currentProfile.uid,
+                    ),
+                    builder: (context, unreadSnap) {
+                      final unread = unreadSnap.data ?? 0;
+                      if (item.sellerUid == _currentProfile.uid) {
+                        return OutlinedButton(
                           onPressed: () => _showMarketBuyerChatsSheet(item),
-                          icon: const Icon(Icons.forum_outlined, size: 14),
-                          label: const Text(
-                            'Buyer Chats',
-                            style: TextStyle(fontSize: 11.5),
-                          ),
                           style: OutlinedButton.styleFrom(
                             foregroundColor: _accentColor,
                             side: BorderSide(color: _accentColor),
-                            padding: EdgeInsets.zero,
+                            padding: const EdgeInsets.symmetric(horizontal: 6),
                             shape: RoundedRectangleBorder(
                               borderRadius: BorderRadius.circular(10),
                             ),
                           ),
-                        )
-                      : ElevatedButton(
-                          onPressed: () => _openMarketSellerChat(item),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: _accentColor,
-                            foregroundColor: Colors.white,
-                            padding: EdgeInsets.zero,
-                            elevation: 1,
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(10),
-                            ),
+                          child: Row(
+                            mainAxisAlignment: MainAxisAlignment.center,
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Icon(Icons.forum_outlined, size: 14),
+                              const SizedBox(width: 4),
+                              const Flexible(
+                                child: Text(
+                                  'Buyer Chats',
+                                  style: TextStyle(fontSize: 11.5),
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
+                              if (unread > 0) ...[
+                                const SizedBox(width: 5),
+                                _buildUnreadPill(unread),
+                              ],
+                            ],
                           ),
-                          child: const Text(
-                            'Chat with Seller',
-                            style: TextStyle(fontSize: 11.5),
+                        );
+                      }
+                      return ElevatedButton(
+                        onPressed: () => _openMarketSellerChat(item),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: _accentColor,
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(horizontal: 6),
+                          elevation: 1,
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10),
                           ),
                         ),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Flexible(
+                              child: Text(
+                                'Chat with Seller',
+                                style: TextStyle(fontSize: 11.5),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            if (unread > 0) ...[
+                              const SizedBox(width: 5),
+                              _buildUnreadPill(unread),
+                            ],
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ),
               ],
             ),
@@ -7280,6 +7363,52 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
         ],
       ),
       ),
+    );
+  }
+
+  Widget _buildUnreadPill(int count) {
+    final label = count > 99 ? '99+' : '$count';
+    return Container(
+      height: 18,
+      constraints: const BoxConstraints(minWidth: 18, maxHeight: 18),
+      padding: EdgeInsets.symmetric(horizontal: count > 9 ? 5 : 4),
+      decoration: BoxDecoration(
+        color: const Color(0xFFEF4444),
+        borderRadius: BorderRadius.circular(9),
+      ),
+      alignment: Alignment.center,
+      child: Text(
+        label,
+        style: const TextStyle(
+          color: Colors.white,
+          fontSize: 10,
+          fontWeight: FontWeight.bold,
+          height: 1.0,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTabWithBadge({
+    required IconData icon,
+    required String label,
+    required int count,
+  }) {
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 16),
+        const SizedBox(width: 5),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 13, fontWeight: FontWeight.bold),
+        ),
+        if (count > 0) ...[
+          const SizedBox(width: 5),
+          _buildUnreadPill(count),
+        ],
+      ],
     );
   }
 
@@ -7381,61 +7510,88 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                             thread.getOtherUserGender(_currentProfile.uid);
                         final buyerAvatar =
                             thread.getOtherUserAvatar(_currentProfile.uid);
-                        return ListTile(
-                          leading: CircleAvatar(
-                            backgroundColor:
-                                _accentColor.withValues(alpha: 0.14),
-                            backgroundImage: buyerAvatar != null
-                                ? NetworkImage(buyerAvatar)
-                                : null,
-                            child: buyerAvatar == null
-                                ? Text(
-                                    buyerName.isNotEmpty
-                                        ? buyerName[0].toUpperCase()
-                                        : 'B',
-                                    style: TextStyle(
-                                      color: _accentColor,
-                                      fontWeight: FontWeight.bold,
-                                    ),
-                                  )
-                                : null,
+                        return StreamBuilder<int>(
+                          stream: _communityService.streamDirectChatUnreadCount(
+                            thread.id,
+                            _currentProfile.uid,
                           ),
-                          title: Text(
-                            buyerName,
-                            style: TextStyle(
-                              fontWeight: FontWeight.w600,
-                              color: _textPrimary,
-                            ),
-                          ),
-                          subtitle: Text(
-                            thread.lastMessage,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: _textSecondary),
-                          ),
-                          trailing: Icon(
-                            Icons.chevron_right_rounded,
-                            color: _textSecondary,
-                          ),
-                          onTap: () {
-                            Navigator.pop(ctx);
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (_) => DirectChatScreen(
-                                  chatId: thread.id,
-                                  currentUid: _currentProfile.uid,
-                                  otherUserName: buyerName,
-                                  otherUserGender: buyerGender,
-                                  otherUserAvatar: buyerAvatar,
-                                  otherUid: buyerUid,
-                                  currentUserName: _currentProfile.displayName,
-                                  currentUserGender: _currentProfile.gender,
-                                  currentUserAvatar: _currentProfile.avatarUrl,
-                                  isDarkMode: _isDarkMode,
-                                  marketItem: item,
+                          builder: (context, unreadSnap) {
+                            final unread = unreadSnap.data ?? 0;
+                            return ListTile(
+                              leading: CircleAvatar(
+                                backgroundColor:
+                                    _accentColor.withValues(alpha: 0.14),
+                                backgroundImage: buyerAvatar != null
+                                    ? cachedImageProvider(buyerAvatar)
+                                    : null,
+                                child: buyerAvatar == null
+                                    ? Text(
+                                        buyerName.isNotEmpty
+                                            ? buyerName[0].toUpperCase()
+                                            : 'B',
+                                        style: TextStyle(
+                                          color: _accentColor,
+                                          fontWeight: FontWeight.bold,
+                                        ),
+                                      )
+                                    : null,
+                              ),
+                              title: Text(
+                                buyerName,
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w600,
+                                  color: _textPrimary,
                                 ),
                               ),
+                              subtitle: Text(
+                                thread.lastMessage,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontWeight: unread > 0
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
+                                  color: unread > 0
+                                      ? _textPrimary
+                                      : _textSecondary,
+                                ),
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (unread > 0) ...[
+                                    _buildUnreadPill(unread),
+                                    const SizedBox(width: 6),
+                                  ],
+                                  Icon(
+                                    Icons.chevron_right_rounded,
+                                    color: _textSecondary,
+                                  ),
+                                ],
+                              ),
+                              onTap: () {
+                                Navigator.pop(ctx);
+                                Navigator.push(
+                                  context,
+                                  MaterialPageRoute(
+                                    builder: (_) => DirectChatScreen(
+                                      chatId: thread.id,
+                                      currentUid: _currentProfile.uid,
+                                      otherUserName: buyerName,
+                                      otherUserGender: buyerGender,
+                                      otherUserAvatar: buyerAvatar,
+                                      otherUid: buyerUid,
+                                      currentUserName:
+                                          _currentProfile.displayName,
+                                      currentUserGender: _currentProfile.gender,
+                                      currentUserAvatar:
+                                          _currentProfile.avatarUrl,
+                                      isDarkMode: _isDarkMode,
+                                      marketItem: item,
+                                    ),
+                                  ),
+                                );
+                              },
                             );
                           },
                         );
@@ -7698,74 +7854,114 @@ class _CommunityHubScreenState extends State<CommunityHubScreen>
                         ),
                       ).then((_) => _loadThemePreference());
                     },
-                    child: Row(
-                      children: [
-                        _buildCommunityAvatar(
-                          avatarUrl: otherAvatar,
-                          displayName: otherName,
-                          radius: 22,
-                          backgroundColor: _accentColor.withValues(alpha: 0.18),
-                          textColor: _accentColor,
-                          fontSize: 16,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Row(
+                    child: StreamBuilder<int>(
+                      stream: _communityService.streamDirectChatUnreadCount(
+                        chat.id,
+                        _currentProfile.uid,
+                      ),
+                      builder: (context, unreadSnap) {
+                        final unreadCount = unreadSnap.data ?? 0;
+                        return Row(
+                          children: [
+                            _buildCommunityAvatar(
+                              avatarUrl: otherAvatar,
+                              displayName: otherName,
+                              radius: 22,
+                              backgroundColor:
+                                  _accentColor.withValues(alpha: 0.18),
+                              textColor: _accentColor,
+                              fontSize: 16,
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Flexible(
-                                    child: Text(
-                                      otherName,
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 14.5,
-                                        color: _textPrimary,
-                                      ),
-                                      overflow: TextOverflow.ellipsis,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 4),
-                                  Text(_getGenderBadge(otherGender)),
-                                  if (isBlockedByMe) ...[
-                                    const SizedBox(width: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 6, vertical: 2),
-                                      decoration: BoxDecoration(
-                                        color: Colors.redAccent
-                                            .withValues(alpha: 0.15),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: const Text(
-                                        'Blocked',
-                                        style: TextStyle(
-                                          fontSize: 10,
-                                          fontWeight: FontWeight.bold,
-                                          color: Colors.redAccent,
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          otherName,
+                                          style: TextStyle(
+                                            fontWeight: FontWeight.bold,
+                                            fontSize: 14.5,
+                                            color: _textPrimary,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
                                         ),
                                       ),
+                                      const SizedBox(width: 4),
+                                      Text(_getGenderBadge(otherGender)),
+                                      if (isBlockedByMe) ...[
+                                        const SizedBox(width: 6),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 6, vertical: 2),
+                                          decoration: BoxDecoration(
+                                            color: Colors.redAccent
+                                                .withValues(alpha: 0.15),
+                                            borderRadius:
+                                                BorderRadius.circular(6),
+                                          ),
+                                          child: const Text(
+                                            'Blocked',
+                                            style: TextStyle(
+                                              fontSize: 10,
+                                              fontWeight: FontWeight.bold,
+                                              color: Colors.redAccent,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    chat.lastMessage,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 12.5,
+                                      fontWeight: unreadCount > 0
+                                          ? FontWeight.w600
+                                          : FontWeight.normal,
+                                      color: unreadCount > 0
+                                          ? _textPrimary
+                                          : _textSecondary,
                                     ),
-                                  ],
+                                  ),
                                 ],
                               ),
-                              const SizedBox(height: 3),
-                              Text(
-                                chat.lastMessage,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                fontSize: 12.5,
-                                color: _textSecondary,
-                              ),
                             ),
+                            if (unreadCount > 0) ...[
+                              const SizedBox(width: 8),
+                              Container(
+                                constraints: const BoxConstraints(minWidth: 22),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 7,
+                                  vertical: 3,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: _accentColor,
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                alignment: Alignment.center,
+                                child: Text(
+                                  unreadCount > 99 ? '99+' : '$unreadCount',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 4),
+                            Icon(Icons.chevron_right_rounded,
+                                color: _textSecondary),
                           ],
-                        ),
-                      ),
-                        Icon(Icons.chevron_right_rounded,
-                            color: _textSecondary),
-                      ],
+                        );
+                      },
                     ),
                   ),
                 );
@@ -8032,14 +8228,13 @@ class _ConnectionRequestsScreenState extends State<_ConnectionRequestsScreen>
 
     if (avatarUrl == null || avatarUrl.trim().isEmpty) return fallback();
     return ClipOval(
-      child: Image.network(
+      child: SafeWebImage(
         avatarUrl.trim(),
         width: 44,
         height: 44,
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => fallback(),
-        loadingBuilder: (_, child, progress) =>
-            progress == null ? child : fallback(),
+        loadingBuilder: (_, child, progress) => fallback(),
       ),
     );
   }
@@ -8493,7 +8688,7 @@ class _MarketCardImageSliderState extends State<_MarketCardImageSlider> {
         PageView.builder(
           itemCount: widget.images.length,
           onPageChanged: (idx) => setState(() => _activePage = idx),
-          itemBuilder: (_, idx) => Image.network(
+          itemBuilder: (_, idx) => SafeWebImage(
             widget.images[idx],
             fit: BoxFit.cover,
             errorBuilder: (_, __, ___) => const Center(

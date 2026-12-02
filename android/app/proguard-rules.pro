@@ -1,35 +1,20 @@
-## Flutter wrapper
--keep class io.flutter.app.** { *; }
--keep class io.flutter.plugin.**  { *; }
--keep class io.flutter.util.**  { *; }
--keep class io.flutter.view.**  { *; }
--keep class io.flutter.**  { *; }
--keep class io.flutter.plugins.**  { *; }
+## Allow R8 to repackage obfuscated classes into a flat package for smaller DEX & higher obfuscation %
+-repackageclasses 'o'
+
+## Flutter wrapper & plugin registrant (other Flutter/Firebase/GMS/Ads rules come from their AAR consumer rules)
+-keep class io.flutter.plugins.GeneratedPluginRegistrant { *; }
 -dontwarn io.flutter.embedding.**
 
-## Firebase
+## Prevent stripping of native JNI methods
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+
+## Keep runtime annotations & generic signatures needed by Gson/Firestore/Firebase
 -keepattributes Signature
 -keepattributes *Annotation*
 -keepattributes EnclosingMethod
 -keepattributes InnerClasses
 
--keep class com.google.firebase.** { *; }
--keep class com.google.android.gms.** { *; }
 -dontwarn com.google.firebase.**
 -dontwarn com.google.android.gms.**
-
-## Google Sign-In
--keep class com.google.android.gms.auth.api.signin.** { *; }
--keep class com.google.android.gms.common.** { *; }
-
-## Prevent stripping of native methods
--keepclasseswithmembernames class * {
-    native <methods>;
-}
-
-## Google Mobile Ads
--keep class com.google.android.gms.ads.** { *; }
--keep class com.google.ads.** { *; }
-
-## Keep custom model classes
--keep class com.oneroom.app.** { *; }

@@ -997,25 +997,36 @@ class CommunityService {
       final chatId = '${memberUids[0]}_${memberUids[1]}';
 
       try {
-        await _directChatsCol.doc(chatId).set({
-          'memberUids': memberUids,
-          'memberNames': {
-            request.fromUid: request.fromName,
-            request.toUid: currentUser.displayName,
-          },
-          'memberGenders': {
-            request.fromUid: request.fromGender,
-            request.toUid: currentUser.gender,
-          },
-          'memberAvatars': {
-            request.fromUid: request.fromAvatar,
-            request.toUid: currentUser.avatarUrl,
-          },
-          'lastMessage': 'Connected on OneRoom Community!',
-          'lastMessageTime': FieldValue.serverTimestamp(),
-          'lastSenderUid': currentUser.uid,
-          'hiddenForUids': <String>[],
-        }, SetOptions(merge: true));
+        final chatRef = _directChatsCol.doc(chatId);
+        final chatSnap = await chatRef.get();
+        if (!chatSnap.exists) {
+          await chatRef.set({
+            'memberUids': memberUids,
+            'memberNames': {
+              request.fromUid: request.fromName,
+              request.toUid: currentUser.displayName,
+            },
+            'memberGenders': {
+              request.fromUid: request.fromGender,
+              request.toUid: currentUser.gender,
+            },
+            'memberAvatars': {
+              request.fromUid: request.fromAvatar,
+              request.toUid: currentUser.avatarUrl,
+            },
+            'lastMessage': 'Connected on OneRoom Community!',
+            'lastMessageTime': FieldValue.serverTimestamp(),
+            'lastSenderUid': currentUser.uid,
+            'hiddenForUids': <String>[],
+          });
+        } else {
+          await chatRef.update({
+            'hiddenForUids': FieldValue.arrayRemove([currentUser.uid]),
+            'lastMessage': 'Connected on OneRoom Community!',
+            'lastMessageTime': FieldValue.serverTimestamp(),
+            'lastSenderUid': currentUser.uid,
+          });
+        }
         debugPrint('✅ Direct chat thread ensured: $chatId');
       } catch (e) {
         debugPrint('⚠️ Error ensuring direct chat: $e');
@@ -1066,6 +1077,14 @@ class CommunityService {
               debugPrint(
                 '✅ Created direct chat for accepted incoming request: $chatId',
               );
+            } else {
+              final cData = chatSnap.data() as Map<String, dynamic>? ?? {};
+              final hidden = List<String>.from(cData['hiddenForUids'] ?? const []);
+              if (hidden.contains(currentUser.uid)) {
+                await chatRef.update({
+                  'hiddenForUids': FieldValue.arrayRemove([currentUser.uid]),
+                });
+              }
             }
           }
         }
@@ -1107,6 +1126,14 @@ class CommunityService {
               debugPrint(
                 '✅ Created direct chat for accepted outgoing request: $chatId',
               );
+            } else {
+              final cData = chatSnap.data() as Map<String, dynamic>? ?? {};
+              final hidden = List<String>.from(cData['hiddenForUids'] ?? const []);
+              if (hidden.contains(currentUser.uid)) {
+                await chatRef.update({
+                  'hiddenForUids': FieldValue.arrayRemove([currentUser.uid]),
+                });
+              }
             }
           }
         }
@@ -1183,6 +1210,119 @@ class CommunityService {
       list.sort((a, b) => b.lastMessageTime.compareTo(a.lastMessageTime));
       return list;
     });
+  }
+
+  /// Stream unread incoming message count for a 1-on-1 direct chat
+  Stream<int> streamDirectChatUnreadCount(String chatId, String currentUid) {
+    return _directChatsCol
+        .doc(chatId)
+        .collection('messages')
+        .where('isRead', isEqualTo: false)
+        .snapshots()
+        .map((snap) {
+      int count = 0;
+      for (final d in snap.docs) {
+        final data = d.data() as Map<String, dynamic>? ?? {};
+        if ((data['senderUid'] ?? '').toString() != currentUid) {
+          count++;
+        }
+      }
+      return count;
+    });
+  }
+
+  /// Shared helper that sums unread incoming counts across a stream of chat threads.
+  Stream<int> _streamSummedUnreadForThreads(
+    Stream<List<DirectChatThread>> threadsStream,
+    String currentUid,
+  ) {
+    final counts = <String, int>{};
+    final subs = <String, StreamSubscription<int>>{};
+    StreamSubscription<List<DirectChatThread>>? parentSub;
+    late final StreamController<int> controller;
+
+    void emitTotal() {
+      if (controller.isClosed) return;
+      int total = 0;
+      for (final c in counts.values) {
+        total += c;
+      }
+      controller.add(total);
+    }
+
+    controller = StreamController<int>.broadcast(
+      onListen: () {
+        parentSub = threadsStream.listen(
+          (threads) {
+            final activeIds = threads.map((t) => t.id).toSet();
+            final staleIds =
+                subs.keys.where((id) => !activeIds.contains(id)).toList();
+            for (final id in staleIds) {
+              subs[id]?.cancel();
+              subs.remove(id);
+              counts.remove(id);
+            }
+            for (final t in threads) {
+              if (!subs.containsKey(t.id)) {
+                counts[t.id] = 0;
+                subs[t.id] =
+                    streamDirectChatUnreadCount(t.id, currentUid).listen(
+                  (c) {
+                    counts[t.id] = c;
+                    emitTotal();
+                  },
+                  onError: (_) {},
+                );
+              }
+            }
+            if (threads.isEmpty) emitTotal();
+          },
+          onError: (_) {},
+        );
+      },
+      onCancel: () {
+        parentSub?.cancel();
+        for (final s in subs.values) {
+          s.cancel();
+        }
+        subs.clear();
+        counts.clear();
+      },
+    );
+
+    return controller.stream;
+  }
+
+  /// Stream total unread incoming messages across Market or Friend direct chats.
+  Stream<int> streamTotalUnreadDirectChatsCount(
+    String uid, {
+    required bool isMarket,
+  }) {
+    final threadsStream = _directChatsCol
+        .where('memberUids', arrayContains: uid)
+        .snapshots()
+        .map(
+          (snap) => snap.docs
+              .map((doc) => DirectChatThread.fromDoc(doc))
+              .where(
+                (chat) => isMarket
+                    ? chat.id.startsWith('mkt_')
+                    : (!chat.id.startsWith('mkt_') && !chat.isHiddenFor(uid)),
+              )
+              .toList(),
+        );
+    return _streamSummedUnreadForThreads(threadsStream, uid);
+  }
+
+  /// Stream total unread incoming messages for a specific Market item.
+  Stream<int> streamUnreadForMarketItem({
+    required String itemId,
+    required String uid,
+  }) {
+    return _streamSummedUnreadForThreads(
+      streamMarketChatsForItem(itemId: itemId, uid: uid),
+      uid,
+    );
   }
 
   /// Block or unblock a friend in 1-on-1 direct chat

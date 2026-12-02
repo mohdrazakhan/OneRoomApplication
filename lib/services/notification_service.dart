@@ -18,6 +18,33 @@ import '../screens/community/direct_chat_screen.dart';
 import '../screens/community/community_hub_screen.dart';
 import '../services/community_service.dart';
 
+/// Mark a direct chat message as delivered when this device actually receives its FCM push.
+Future<void> _markDirectMessageDeliveredFromFcm(
+  Map<String, dynamic> data,
+) async {
+  if (data['type'] != 'direct_chat') return;
+  final chatId = data['chatId']?.toString() ?? '';
+  final messageId = data['messageId']?.toString() ?? '';
+  final senderUid = data['senderUid']?.toString() ?? '';
+  final currentUid = FirebaseAuth.instance.currentUser?.uid;
+  if (chatId.isEmpty ||
+      messageId.isEmpty ||
+      currentUid == null ||
+      currentUid == senderUid) {
+    return;
+  }
+  try {
+    await FirebaseFirestore.instance
+        .collection('community_direct_chats')
+        .doc(chatId)
+        .collection('messages')
+        .doc(messageId)
+        .update({'isDelivered': true});
+  } catch (e) {
+    debugPrint('⚠️ Failed to mark message $messageId delivered from FCM: $e');
+  }
+}
+
 /// Top-level handler for background messages (must be top-level or static)
 @pragma('vm:entry-point')
 Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
@@ -30,6 +57,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       debugPrint('❌ Firebase init error in background: $e');
     }
   }
+  await _markDirectMessageDeliveredFromFcm(message.data);
   debugPrint('📩 Background message: ${message.notification?.title}');
 }
 
@@ -305,6 +333,19 @@ class NotificationService {
   Future<void> _handleForegroundMessage(RemoteMessage message) async {
     debugPrint('📩 Foreground message: ${message.notification?.title}');
 
+    // When logged out, still allow admin / all-users broadcasts,
+    // but block any user-targeted or room-targeted notifications.
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser == null) {
+      final isBroadcast =
+          message.from == '/topics/all_users' ||
+          message.data['type'] == 'broadcast' ||
+          (message.data['roomId'] == null &&
+              message.data['chatId'] == null &&
+              message.data['userId'] == null);
+      if (!isBroadcast) return;
+    }
+
     final notification = message.notification;
     if (notification == null) return;
 
@@ -315,6 +356,9 @@ class NotificationService {
     if (kIsWeb) return;
 
     final isDirectChat = message.data['type'] == 'direct_chat';
+    if (isDirectChat) {
+      unawaited(_markDirectMessageDeliveredFromFcm(message.data));
+    }
     final isCommunityType =
         isDirectChat ||
         message.data['type'] == 'friend_request' ||
@@ -448,11 +492,15 @@ class NotificationService {
         .where('userId', isEqualTo: uid)
         .snapshots()
         .listen((snapshot) async {
+      // Wait for the first live server snapshot before treating additions as new,
+      // so cached + offline-queued notifications don't all fire at once on app open.
       if (!_initialLoadDone) {
         for (final doc in snapshot.docs) {
           _seenNotificationIds.add(doc.id);
         }
-        _initialLoadDone = true;
+        if (!snapshot.metadata.isFromCache) {
+          _initialLoadDone = true;
+        }
         return;
       }
 
@@ -470,19 +518,9 @@ class NotificationService {
 
           final type = data['type']?.toString();
           if (type == 'direct_chat') {
-            if (!(await _isCommunityNotificationEnabled(uid))) continue;
-            final title = data['title']?.toString() ?? '💬 Private Message';
-            final body = data['message']?.toString() ?? '';
-            final payloadData = Map<String, dynamic>.from(data);
-            payloadData['notificationId'] = docId;
-
-            showDirectChatNotification(
-              title: title,
-              body: body,
-              data: payloadData,
-            );
-
-            // Mark messages in this chat as delivered now that recipient is online
+            // Direct chat push notifications are delivered by Cloud Function FCM
+            // (onDirectMessageCreated) whether app is open or closed.
+            // Here we only mark incoming messages as delivered when online.
             final chatId = data['chatId']?.toString();
             final currentUid = FirebaseAuth.instance.currentUser?.uid;
             if (chatId != null && chatId.isNotEmpty && currentUid != null) {
@@ -494,21 +532,9 @@ class NotificationService {
               );
             }
           } else if (type == 'friend_request') {
-            if (!(await _isCommunityNotificationEnabled(uid))) continue;
-            final title =
-                data['title']?.toString() ?? '👋 Connection Request';
-            final body = data['message']?.toString() ??
-                'Someone sent you a friend request!';
-            final payloadData = Map<String, dynamic>.from(data);
-            payloadData['notificationId'] = docId;
-
-            showDirectChatNotification(
-              title: title,
-              body: body,
-              data: payloadData,
-            );
-
-            // Mark messages in this chat as delivered now that recipient is online
+            // Friend request push notifications are delivered by Cloud Function FCM
+            // (onFriendRequestCreated) whether the app is open or closed.
+            // Mark any incoming chat delivered if chatId is present.
             final chatId = data['chatId']?.toString();
             final currentUid = FirebaseAuth.instance.currentUser?.uid;
             if (chatId != null && chatId.isNotEmpty && currentUid != null) {
@@ -720,22 +746,43 @@ class NotificationService {
   /// Public helper to ensure token is saved after login
   Future<void> saveTokenForCurrentUser() => _saveTokenToFirestore();
 
-  /// Remove token when user logs out
+  /// Remove user token and room topic subscriptions on logout (call BEFORE FirebaseAuth.signOut).
+  /// Keeps `all_users` topic subscribed so admin broadcasts still reach this device.
   Future<void> removeToken() async {
-    final token = await _messaging.getToken();
-    if (token == null) return;
+    _stopListeningToUserNotifications();
+    activeDirectChatId = null;
 
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        // Unsubscribe from all room_<id> topics for this user
+        try {
+          final qs = await FirebaseFirestore.instance
+              .collection('rooms')
+              .where('members', arrayContains: user.uid)
+              .get();
+          for (final doc in qs.docs) {
+            unawaited(_messaging.unsubscribeFromTopic('room_${doc.id}'));
+          }
+        } catch (e) {
+          debugPrint('⚠️ Failed to unsubscribe room topics on logout: $e');
+        }
 
-    await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user.uid)
-        .collection('tokens')
-        .doc(token)
-        .delete();
-
-    debugPrint('🗑️ FCM token removed');
+        // Delete device FCM token from users/{uid}/tokens/{token}
+        final token = await _messaging.getToken();
+        if (token != null && token.isNotEmpty) {
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(user.uid)
+              .collection('tokens')
+              .doc(token)
+              .delete();
+          debugPrint('🗑️ FCM token removed for ${user.uid}');
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ Failed to delete FCM token from Firestore: $e');
+    }
   }
 
   /// Subscribe to a room topic for room-wide notifications

@@ -10,6 +10,7 @@ import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
+import '../../widgets/safe_web_image.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
@@ -103,7 +104,6 @@ class _DirectChatScreenState extends State<DirectChatScreen>
     if (state == AppLifecycleState.resumed) {
       NotificationService().activeDirectChatId = widget.chatId;
     } else if (state == AppLifecycleState.paused ||
-        state == AppLifecycleState.inactive ||
         state == AppLifecycleState.detached) {
       if (NotificationService().activeDirectChatId == widget.chatId) {
         NotificationService().activeDirectChatId = null;
@@ -992,16 +992,13 @@ class _DirectChatScreenState extends State<DirectChatScreen>
       return fallback();
     }
     return ClipOval(
-      child: Image.network(
+      child: SafeWebImage(
         url,
         width: radius * 2,
         height: radius * 2,
         fit: BoxFit.cover,
         errorBuilder: (_, __, ___) => fallback(),
-        loadingBuilder: (context, child, progress) {
-          if (progress == null) return child;
-          return fallback();
-        },
+        loadingBuilder: (context, child, progress) => fallback(),
       ),
     );
   }
@@ -1160,7 +1157,7 @@ class _DirectChatScreenState extends State<DirectChatScreen>
                     ClipRRect(
                       borderRadius: BorderRadius.circular(10),
                       child: widget.marketItem!.imageUrl != null
-                          ? Image.network(
+                          ? SafeWebImage(
                               widget.marketItem!.imageUrl!,
                               width: 48,
                               height: 48,
@@ -1436,7 +1433,7 @@ class _DirectChatScreenState extends State<DirectChatScreen>
 
                 if (messages.isEmpty && _pendingUploads.isEmpty) {
                   return Center(
-                    child: Padding(
+                    child: SingleChildScrollView(
                       padding: const EdgeInsets.all(24.0),
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
@@ -1597,11 +1594,10 @@ class _DirectChatScreenState extends State<DirectChatScreen>
                                     minWidth: 160,
                                     minHeight: 140,
                                   ),
-                                  child: Image.network(
+                                  child: SafeWebImage(
                                     msg.mediaUrl!,
                                     fit: BoxFit.cover,
                                       loadingBuilder: (context, child, progress) {
-                                        if (progress == null) return child;
                                         return Container(
                                           width: 210,
                                           height: 180,
@@ -2704,11 +2700,10 @@ class _WhatsAppImageViewerScreen extends StatelessWidget {
             child: InteractiveViewer(
               minScale: 0.8,
               maxScale: 4.0,
-              child: Image.network(
+              child: SafeWebImage(
                 imageUrl,
                 fit: BoxFit.contain,
                 loadingBuilder: (context, child, progress) {
-                  if (progress == null) return child;
                   return const CircularProgressIndicator(color: Colors.white);
                 },
                 errorBuilder: (_, __, ___) => const Text(
