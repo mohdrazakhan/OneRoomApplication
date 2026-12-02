@@ -239,6 +239,7 @@ class AuthWrapper extends StatefulWidget {
 
 class _AuthWrapperState extends State<AuthWrapper> {
   String? _initializedForUid;
+  String? _promptedNameForUid;
 
   @override
   void didChangeDependencies() {
@@ -273,10 +274,123 @@ class _AuthWrapperState extends State<AuthWrapper> {
     } else if (uid == null && _initializedForUid != null) {
       // User signed out
       _initializedForUid = null;
+      _promptedNameForUid = null;
       SchedulerBinding.instance.addPostFrameCallback((_) {
         roomsProvider.stopListening();
       });
     }
+  }
+
+  void _maybePromptForName(BuildContext context, AuthProvider auth) {
+    final uid = auth.firebaseUser?.uid;
+    if (uid == null || !auth.needsDisplayName || _promptedNameForUid == uid) {
+      return;
+    }
+    _promptedNameForUid = uid;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _showDisplayNamePromptDialog(context, auth);
+    });
+  }
+
+  Future<void> _showDisplayNamePromptDialog(
+    BuildContext context,
+    AuthProvider auth,
+  ) async {
+    final ctrl = TextEditingController();
+    String? validationError;
+    bool saving = false;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.waving_hand_rounded, color: Color(0xFF6366F1)),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'What should we call you?',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter your name so roommates recognize you in rooms and chats.',
+                style: TextStyle(fontSize: 13.5, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                textCapitalization: TextCapitalization.words,
+                maxLength: 30,
+                decoration: InputDecoration(
+                  hintText: 'Your name',
+                  counterText: '',
+                  errorText: validationError,
+                  prefixIcon: const Icon(Icons.person_outline_rounded),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDialogState(() => saving = true);
+                      final randomName = AuthProvider.generateGenZName();
+                      try {
+                        await auth.updateDisplayName(randomName);
+                      } catch (_) {}
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+              child: const Text('Skip'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final name = ctrl.text.trim();
+                      if (name.length < 2) {
+                        setDialogState(
+                          () => validationError = 'Please enter at least 2 characters',
+                        );
+                        return;
+                      }
+                      setDialogState(() {
+                        saving = true;
+                        validationError = null;
+                      });
+                      try {
+                        await auth.updateDisplayName(name);
+                      } catch (_) {}
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+              child: saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
   }
 
   @override
@@ -303,7 +417,8 @@ class _AuthWrapperState extends State<AuthWrapper> {
       );
     }
 
-    // User is signed in, show dashboard
+    // User is signed in, show dashboard (and prompt for name if phone login lacks one)
+    _maybePromptForName(context, auth);
     return const DashboardScreen();
   }
 }

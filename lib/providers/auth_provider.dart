@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/foundation.dart'; // for kIsWeb if needed, generally useful
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -172,10 +173,6 @@ class AuthProvider extends ChangeNotifier {
           final emailUsername = u.email!.split('@')[0];
           displayName = _capitalizeDisplayName(emailUsername);
         }
-        if (displayName.isEmpty && u.phoneNumber != null) {
-          // Use phone number as last resort
-          displayName = 'User ${u.phoneNumber!.substring(0, 4)}';
-        }
 
         debugPrint(
           '✨ Creating new profile for ${u.uid}: "$displayName" (email: ${u.email}, phone: ${u.phoneNumber})',
@@ -322,14 +319,61 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  static const List<String> _genZAdjectives = [
+    'Neon',
+    'Cosmic',
+    'Chill',
+    'Vibe',
+    'Pixel',
+    'Aura',
+    'Velvet',
+    'Boba',
+    'Mint',
+    'Hyper',
+    'Cloud',
+    'Zesty',
+  ];
+
+  static const List<String> _genZNouns = [
+    'Nova',
+    'Nomad',
+    'Drift',
+    'Spark',
+    'Echo',
+    'Pulse',
+    'Wave',
+    'Orbit',
+    'Ghost',
+    'Byte',
+    'Bloom',
+    'Flex',
+  ];
+
+  /// Generates a fun Gen-Z style display name when a user skips entering one.
+  static String generateGenZName() {
+    final rng = Random();
+    final adj = _genZAdjectives[rng.nextInt(_genZAdjectives.length)];
+    final noun = _genZNouns[rng.nextInt(_genZNouns.length)];
+    return '$adj $noun';
+  }
+
+  /// True if the signed-in user has no real displayName (e.g. phone login)
+  /// or still has an old auto-generated "User +..." phone placeholder.
+  bool get needsDisplayName {
+    if (firebaseUser == null || profile == null) return false;
+    final name = (profile!.displayName ?? '').trim();
+    if (name.isEmpty) return true;
+    return RegExp(r'^User\s*\+\d+').hasMatch(name);
+  }
+
   /// update display name (updates both firebase auth and users collection)
   Future<void> updateDisplayName(String name) async {
     if (firebaseUser == null) return;
-    isLoading = true;
-    notifyListeners();
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
     try {
       try {
-        await firebaseUser!.updateDisplayName(name).timeout(
+        await firebaseUser!.updateDisplayName(trimmed).timeout(
           const Duration(seconds: 2),
         );
       } catch (_) {
@@ -337,16 +381,25 @@ class AuthProvider extends ChangeNotifier {
       }
       await _awaitOfflineFirst(
         _db.collection('users').doc(firebaseUser!.uid).update({
-          'displayName': name,
+          'displayName': trimmed,
         }),
       );
-      profile = profile?.copyWith(displayName: name) ?? profile;
+      profile = profile?.copyWith(displayName: trimmed) ?? profile;
+      final existingCached = LocalCacheService().getUserProfileSync(
+        firebaseUser!.uid,
+      );
+      if (existingCached != null) {
+        unawaited(
+          LocalCacheService().saveUserProfile(firebaseUser!.uid, {
+            ...existingCached,
+            'displayName': trimmed,
+          }),
+        );
+      }
+      notifyListeners();
     } catch (e) {
       error = e.toString();
       rethrow;
-    } finally {
-      isLoading = false;
-      notifyListeners();
     }
   }
 
@@ -577,6 +630,7 @@ class AuthProvider extends ChangeNotifier {
     required Function(String verificationId, int? resendToken) codeSent,
     required Function(String verificationId) codeAutoRetrievalTimeout,
     Duration timeout = const Duration(seconds: 60),
+    int? forceResendingToken,
   }) async {
     try {
       debugPrint('📱 Sending phone verification code for: $phoneNumber');
@@ -584,6 +638,7 @@ class AuthProvider extends ChangeNotifier {
       await _auth.verifyPhoneNumber(
         phoneNumber: phoneNumber,
         timeout: timeout,
+        forceResendingToken: forceResendingToken,
         verificationCompleted: (PhoneAuthCredential credential) async {
           debugPrint('✅ Phone auto-verification successful');
           verificationCompleted(credential);
@@ -648,7 +703,11 @@ class AuthProvider extends ChangeNotifier {
       debugPrint('✅ Phone sign-in successful: ${user.uid}');
 
       firebaseUser = user;
-      await _loadOrCreateUserProfile(user);
+      final cachedMap = LocalCacheService().getUserProfileSync(user.uid);
+      if (cachedMap != null) {
+        profile = UserProfile.fromMap(cachedMap, user.uid);
+      }
+      unawaited(_loadOrCreateUserProfile(user));
 
       debugPrint('✅ Profile loaded/created for phone user');
     } on FirebaseAuthException catch (e) {

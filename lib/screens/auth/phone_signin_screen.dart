@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:firebase_auth/firebase_auth.dart' as firebase_auth;
@@ -27,7 +28,10 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
   bool _loading = false;
   bool _codeSent = false;
   String? _verificationId;
+  int? _resendToken;
   String _countryCode = '+91';
+  Timer? _resendTimer;
+  int _resendSecondsLeft = 0;
 
   final List<Map<String, String>> _countries = [
     {'code': '+91', 'name': 'India', 'flag': '🇮🇳'},
@@ -62,9 +66,39 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
 
   @override
   void dispose() {
+    _resendTimer?.cancel();
     _phoneCtrl.dispose();
     _otpCtrl.dispose();
     super.dispose();
+  }
+
+  void _startResendCooldown() {
+    _resendTimer?.cancel();
+    setState(() => _resendSecondsLeft = 15);
+    _resendTimer = Timer.periodic(const Duration(seconds: 1), (timer) {
+      if (!mounted) {
+        timer.cancel();
+        return;
+      }
+      if (_resendSecondsLeft <= 1) {
+        timer.cancel();
+        setState(() => _resendSecondsLeft = 0);
+      } else {
+        setState(() => _resendSecondsLeft--);
+      }
+    });
+  }
+
+  String? _normalizePhoneNumber(String raw) {
+    final cleaned = raw.replaceAll(RegExp(r'[\s\-\(\)]'), '');
+    if (cleaned.isEmpty) return null;
+    if (cleaned.startsWith('+')) {
+      return RegExp(r'^\+[1-9]\d{7,14}$').hasMatch(cleaned) ? cleaned : null;
+    }
+    final digits = cleaned.replaceFirst(RegExp(r'^0+'), '');
+    if (!RegExp(r'^\d{7,15}$').hasMatch(digits)) return null;
+    if (_countryCode == '+91' && digits.length != 10) return null;
+    return '$_countryCode$digits';
   }
 
   BoxDecoration _clayDecoration({
@@ -167,13 +201,22 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
   }
 
   Future<void> _sendCode() async {
-    final phone = _phoneCtrl.text.trim();
-    if (phone.isEmpty) {
+    if (_loading) return;
+    final rawPhone = _phoneCtrl.text.trim();
+    if (rawPhone.isEmpty) {
       _showMessage('Please enter your phone number');
       return;
     }
 
-    final fullPhone = '$_countryCode$phone';
+    final fullPhone = _normalizePhoneNumber(rawPhone);
+    if (fullPhone == null) {
+      _showMessage(
+        _countryCode == '+91'
+            ? 'Please enter a valid 10-digit mobile number'
+            : 'Please enter a valid phone number',
+      );
+      return;
+    }
     setState(() => _loading = true);
 
     try {
@@ -181,6 +224,7 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
 
       await authProvider.sendPhoneVerificationCode(
         phoneNumber: fullPhone,
+        forceResendingToken: _resendToken,
         verificationCompleted:
             (firebase_auth.PhoneAuthCredential credential) async {
           _dismissVerificationScreen();
@@ -222,9 +266,11 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
           if (mounted) {
             setState(() {
               _verificationId = verificationId;
+              _resendToken = resendToken;
               _codeSent = true;
               _loading = false;
             });
+            _startResendCooldown();
             _showMessage('Verification code sent to $fullPhone');
           }
         },
@@ -249,6 +295,7 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
   }
 
   Future<void> _verifyCode() async {
+    if (_loading) return;
     final code = _otpCtrl.text.trim();
     if (code.isEmpty) {
       _showMessage('Please enter the verification code');
@@ -481,33 +528,93 @@ class _PhoneSignInScreenState extends State<PhoneSignInScreen> {
                             ),
                             if (_codeSent) ...[
                               const SizedBox(height: 18),
-                              TextButton(
-                                onPressed: _loading
-                                    ? null
-                                    : () {
-                                        setState(() {
-                                          _codeSent = false;
-                                          _otpCtrl.clear();
-                                        });
-                                      },
-                                child: RichText(
-                                  text: const TextSpan(
-                                    text: "Didn't receive the OTP? ",
-                                    style: TextStyle(
-                                      color: _textSecondary,
-                                      fontSize: 13.5,
-                                    ),
-                                    children: [
-                                      TextSpan(
-                                        text: 'Resend / Change Number',
-                                        style: TextStyle(
-                                          color: _accentDark,
-                                          fontWeight: FontWeight.w700,
+                              const SizedBox(height: 14),
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed:
+                                          (_loading || _resendSecondsLeft > 0)
+                                              ? null
+                                              : () {
+                                                  _otpCtrl.clear();
+                                                  _sendCode();
+                                                },
+                                      icon: Icon(
+                                        _resendSecondsLeft > 0
+                                            ? Icons.timer_outlined
+                                            : Icons.refresh_rounded,
+                                        size: 16,
+                                      ),
+                                      label: Text(
+                                        _resendSecondsLeft > 0
+                                            ? 'Resend (${_resendSecondsLeft}s)'
+                                            : 'Resend OTP',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
                                         ),
                                       ),
-                                    ],
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: _accentDark,
+                                        disabledForegroundColor: _textSecondary,
+                                        side: BorderSide(
+                                          color: _resendSecondsLeft > 0
+                                              ? const Color(0xFFD8DFEF)
+                                              : _accent.withValues(alpha: 0.45),
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
                                   ),
-                                ),
+                                  const SizedBox(width: 10),
+                                  Expanded(
+                                    child: OutlinedButton.icon(
+                                      onPressed: _loading
+                                          ? null
+                                          : () {
+                                              _resendTimer?.cancel();
+                                              setState(() {
+                                                _codeSent = false;
+                                                _resendSecondsLeft = 0;
+                                                _otpCtrl.clear();
+                                              });
+                                            },
+                                      icon: const Icon(
+                                        Icons.edit_outlined,
+                                        size: 16,
+                                      ),
+                                      label: const Text(
+                                        'Change Number',
+                                        style: TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                      style: OutlinedButton.styleFrom(
+                                        foregroundColor: _textPrimary,
+                                        side: const BorderSide(
+                                          color: Color(0xFFD8DFEF),
+                                        ),
+                                        padding: const EdgeInsets.symmetric(
+                                          vertical: 12,
+                                        ),
+                                        shape: RoundedRectangleBorder(
+                                          borderRadius: BorderRadius.circular(
+                                            14,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ],
                               ),
                             ],
                           ],
