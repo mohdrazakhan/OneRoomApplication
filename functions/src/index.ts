@@ -1066,3 +1066,87 @@ export const onRoomAutoCategorize = functions
       await batch.commit();
     }
   });
+
+/**
+ * Authenticated HTTP fallback for single-item AI category prediction
+ * (used when client-side App Check / Play Integrity is unavailable or throttled).
+ */
+export const predictExpenseCategory = functions.https.onRequest(
+  async (req, res) => {
+    if (req.method !== 'POST') {
+      res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+
+    const authHeader = req.headers.authorization || '';
+    if (!authHeader.startsWith('Bearer ')) {
+      res.status(401).json({ error: 'Unauthorized' });
+      return;
+    }
+
+    const idToken = authHeader.slice(7).trim();
+    try {
+      await admin.auth().verifyIdToken(idToken);
+    } catch {
+      res.status(401).json({ error: 'Invalid auth token' });
+      return;
+    }
+
+    const rawName = String(req.body?.name || '').trim();
+    const normalized = rawName.toLowerCase().replace(/\s+/g, ' ');
+    if (
+      normalized.length < 2 ||
+      normalized.length > 60 ||
+      !/[a-zA-Z\u0900-\u097F]{2,}/.test(normalized)
+    ) {
+      res.json({ category: 'Other' });
+      return;
+    }
+
+    let cat = matchKeywordCategory(normalized);
+    const docId = toProductDocId(normalized);
+
+    if (cat === 'Other' && docId.length >= 2) {
+      try {
+        const globalDoc = await db
+          .collection('product_categories')
+          .doc(docId)
+          .get();
+        const globalCat = globalDoc.data()?.category as string | undefined;
+        if (globalCat && AUTO_CATEGORIES.includes(globalCat) && globalCat !== 'Other') {
+          cat = globalCat;
+        }
+      } catch {}
+    }
+
+    if (cat === 'Other' && normalized.length <= 40) {
+      try {
+        const tokenObj = await admin.credential
+          .applicationDefault()
+          .getAccessToken();
+        if (tokenObj.access_token) {
+          cat = await classifyWithVertexAiServer(
+            normalized,
+            tokenObj.access_token,
+          );
+          if (cat !== 'Other' && docId.length >= 2) {
+            await db
+              .collection('product_categories')
+              .doc(docId)
+              .set(
+                {
+                  name: normalized,
+                  category: cat,
+                  source: 'ai',
+                  updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+                },
+                { merge: true },
+              );
+          }
+        }
+      } catch {}
+    }
+
+    res.json({ category: cat });
+  },
+);

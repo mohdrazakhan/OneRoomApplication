@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_ai/firebase_ai.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
@@ -428,6 +429,7 @@ class CategoryPredictor {
       'fitness',
       'membership',
       'protein',
+      'protien',
       'whey',
       'creatine',
       'supplement',
@@ -1086,22 +1088,35 @@ class CategoryPredictor {
           'Reply with only the single category name and nothing else.';
 
       GenerateContentResponse response;
+      Future<GenerateContentResponse> runWithVertex(FirebaseAI v) async {
+        try {
+          return await v
+              .generativeModel(
+                model: 'gemini-3.5-flash-lite',
+                generationConfig: generationConfig,
+              )
+              .generateContent([Content.text(prompt)])
+              .timeout(const Duration(seconds: 6));
+        } catch (_) {
+          return await v
+              .generativeModel(
+                model: 'gemini-4-hydrogen',
+                generationConfig: generationConfig,
+              )
+              .generateContent([Content.text(prompt)])
+              .timeout(const Duration(seconds: 6));
+        }
+      }
+
       try {
-        response = await vertex
-            .generativeModel(
-              model: 'gemini-3.5-flash-lite',
-              generationConfig: generationConfig,
-            )
-            .generateContent([Content.text(prompt)])
-            .timeout(const Duration(seconds: 5));
+        response = await runWithVertex(vertex);
       } catch (_) {
-        response = await vertex
-            .generativeModel(
-              model: 'gemini-4-hydrogen',
-              generationConfig: generationConfig,
-            )
-            .generateContent([Content.text(prompt)])
-            .timeout(const Duration(seconds: 5));
+        // Fallback without AppCheck token (e.g., before delayed activation or on sideloaded APKs)
+        final vertexNoAppCheck = FirebaseAI.vertexAI(
+          auth: FirebaseAuth.instance,
+          location: 'global',
+        );
+        response = await runWithVertex(vertexNoAppCheck);
       }
 
       final text = response.text?.trim() ?? '';
@@ -1118,9 +1133,52 @@ class CategoryPredictor {
       }
     } catch (e) {
       debugPrint('CategoryPredictor AI error for "$normalized": $e');
-      // Offline, timeout, App Check rejection, or quota: fail silently
+      // Fallback to authenticated Cloud Function (works even when App Check / Play Integrity is throttled)
+      final serverCat = await _callServerAiFallback(normalized);
+      if (serverCat != 'Other') {
+        _sessionAiCache[normalized] = serverCat;
+        await _saveGlobalLocal(normalized, serverCat);
+        await _saveAiToGlobalDatabase(normalized, serverCat);
+        return serverCat;
+      }
     }
 
+    return 'Other';
+  }
+
+  static Future<String> _callServerAiFallback(String normalized) async {
+    if (kIsWeb) return 'Other';
+    final client = HttpClient();
+    try {
+      final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
+      if (idToken == null || idToken.isEmpty) return 'Other';
+
+      client.connectionTimeout = const Duration(seconds: 6);
+      final req = await client.postUrl(
+        Uri.parse(
+          'https://us-central1-one-room-2c1a6.cloudfunctions.net/predictExpenseCategory',
+        ),
+      );
+      req.headers.contentType = ContentType.json;
+      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $idToken');
+      req.write(jsonEncode({'name': normalized}));
+
+      final resp = await req.close().timeout(const Duration(seconds: 8));
+      if (resp.statusCode != 200) return 'Other';
+      final body = await resp.transform(utf8.decoder).join();
+      final decoded = jsonDecode(body);
+      final rawCat =
+          (decoded is Map ? decoded['category'] : null)?.toString() ?? '';
+      for (final cat in categories) {
+        if (cat != 'Other' && cat.toLowerCase() == rawCat.toLowerCase()) {
+          return cat;
+        }
+      }
+    } catch (e) {
+      debugPrint('CategoryPredictor server fallback error for "$normalized": $e');
+    } finally {
+      client.close();
+    }
     return 'Other';
   }
 }

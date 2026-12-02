@@ -1,4 +1,5 @@
 // lib/screens/expenses/add_expense_sheet.dart
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/foundation.dart'; // kIsWeb
 import 'package:flutter/material.dart';
@@ -72,6 +73,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
 
   // Controllers for multi-payer inputs to allow live updates
   final Map<String, TextEditingController> _payerControllers = {};
+  Timer? _aiPredictDebounce;
 
   @override
   void initState() {
@@ -238,6 +240,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
 
   @override
   void dispose() {
+    _aiPredictDebounce?.cancel();
     _descriptionFocusNode.removeListener(_onDescriptionFocusChanged);
     _descriptionFocusNode.dispose();
     _descriptionController.dispose();
@@ -258,7 +261,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
     super.dispose();
   }
 
-  /// While typing, ONLY check local cache & offline keywords (0 AI/DB calls).
+  /// Check local cache/keywords immediately, and debounce DB/AI lookup after typing pauses.
   void _onProductNameChanged(String val) {
     if (_categoryManuallySelected) return;
 
@@ -266,18 +269,27 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
       val,
       roomId: widget.roomId,
     );
-    final trimmed = val.trim();
-    if (localCategory != 'Other' || trimmed.isEmpty) {
-      if (localCategory != _selectedCategory) {
-        setState(() => _selectedCategory = localCategory);
-      }
+    if (localCategory != _selectedCategory) {
+      setState(() => _selectedCategory = localCategory);
     }
   }
 
-  /// Only when the user leaves the Name of Product field (taps Amount, Category, etc.)
-  /// and local storage didn't match, check Firestore DB and AI fallback.
+  Future<void> _predictCategoryFromDbOrAi(String trimmed) async {
+    final aiCategory = await CategoryPredictor.predictWithAiFallback(
+      trimmed,
+      roomId: widget.roomId,
+    );
+    if (!mounted || _categoryManuallySelected) return;
+    if (_descriptionController.text.trim() != trimmed) return;
+    if (aiCategory != 'Other' && aiCategory != _selectedCategory) {
+      setState(() => _selectedCategory = aiCategory);
+    }
+  }
+
+  /// Also resolve DB/AI when the user leaves the Name of Product field.
   Future<void> _onDescriptionFocusChanged() async {
     if (_descriptionFocusNode.hasFocus || _categoryManuallySelected) return;
+    _aiPredictDebounce?.cancel();
     final trimmed = _descriptionController.text.trim();
     if (trimmed.length < 2) return;
 
@@ -292,15 +304,7 @@ class _AddExpenseSheetState extends State<AddExpenseSheet> {
       return;
     }
 
-    final aiCategory = await CategoryPredictor.predictWithAiFallback(
-      trimmed,
-      roomId: widget.roomId,
-    );
-    if (!mounted || _categoryManuallySelected) return;
-    if (_descriptionController.text.trim() != trimmed) return;
-    if (aiCategory != 'Other' && aiCategory != _selectedCategory) {
-      setState(() => _selectedCategory = aiCategory);
-    }
+    await _predictCategoryFromDbOrAi(trimmed);
   }
 
   String _formatPercent(double val) {

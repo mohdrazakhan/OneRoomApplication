@@ -429,6 +429,8 @@ class FirestoreService {
       'memberUids': [createdBy],
       'createdAt': FieldValue.serverTimestamp(),
       'joinCode': joinCode,
+      // New rooms don't have legacy uncategorized expenses; skip old-room backfill banner
+      'autoCategorizedAt': FieldValue.serverTimestamp(),
     });
     return doc.id;
   }
