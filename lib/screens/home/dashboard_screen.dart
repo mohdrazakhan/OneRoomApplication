@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:firebase_auth/firebase_auth.dart' hide AuthProvider;
 import 'dart:ui' as ui;
@@ -1874,8 +1875,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _adInsertIndex = rooms.length;
     }
 
-    // Total items = rooms + 1 ad card
-    final totalItems = rooms.length + 1;
+    // Total items = rooms (+ 1 ad card on mobile)
+    final showAdCard = !kIsWeb && rooms.isNotEmpty;
+    final totalItems = showAdCard ? rooms.length + 1 : rooms.length;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -1910,6 +1912,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         const SizedBox(height: 2),
         Expanded(
           child: ReorderableListView.builder(
+            buildDefaultDragHandles: false,
             padding: const EdgeInsets.only(bottom: 180),
             itemCount: totalItems,
             onReorderItem: (oldIndex, newIndex) {
@@ -1953,8 +1956,8 @@ class _DashboardScreenState extends State<DashboardScreen> {
               );
             },
             itemBuilder: (context, virtualIndex) {
-              // Insert ad card at _adInsertIndex
-              if (virtualIndex == _adInsertIndex && rooms.isNotEmpty) {
+              // Insert ad card at _adInsertIndex on mobile
+              if (showAdCard && virtualIndex == _adInsertIndex) {
                 return Container(
                   key: const ValueKey('ad_card_widget'),
                   margin: const EdgeInsets.only(
@@ -1967,9 +1970,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
               }
 
               // Map virtual index back to real room index
-              final roomIndex = virtualIndex < _adInsertIndex
-                  ? virtualIndex
-                  : virtualIndex - 1;
+              final roomIndex =
+                  (showAdCard && virtualIndex > _adInsertIndex)
+                      ? virtualIndex - 1
+                      : virtualIndex;
 
               if (roomIndex >= rooms.length) return const SizedBox.shrink();
               final room = rooms[roomIndex];

@@ -7,7 +7,11 @@ import 'package:google_mobile_ads/google_mobile_ads.dart';
 /// [onComplete] is called when the user closes the ad or if the ad fails to load.
 Future<void> showVideoAd(BuildContext context,
     {required VoidCallback onComplete}) async {
-  
+  if (kIsWeb) {
+    onComplete();
+    return;
+  }
+
   // Show a brief loading indicator while the ad loads
   showDialog(
     context: context,

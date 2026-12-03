@@ -15,16 +15,21 @@ class _AdBannerWidgetState extends State<AdBannerWidget> {
   BannerAd? _bannerAd;
   bool _isLoaded = false;
 
-  final String _adUnitId = Platform.isAndroid
-      ? (kDebugMode
-            ? 'ca-app-pub-3940256099942544/6300978111' // Android test ad unit in debug
-            : 'ca-app-pub-1174538697381859/5744335517') // Android real ad unit (bottom_ads)
-      : 'ca-app-pub-3940256099942544/2934735716'; // iOS test ad unit
+  String get _adUnitId {
+    if (kIsWeb) return '';
+    return Platform.isAndroid
+        ? (kDebugMode
+              ? 'ca-app-pub-3940256099942544/6300978111' // Android test ad unit in debug
+              : 'ca-app-pub-1174538697381859/5744335517') // Android real ad unit (bottom_ads)
+        : 'ca-app-pub-3940256099942544/2934735716'; // iOS test ad unit
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadAd();
+    if (!kIsWeb) {
+      _loadAd();
+    }
   }
 
   void _loadAd() {
@@ -95,16 +100,21 @@ class _AdCardWidgetState extends State<AdCardWidget>
   @override
   bool get wantKeepAlive => true;
 
-  final String _adUnitId = Platform.isAndroid
-      ? (kDebugMode
-            ? 'ca-app-pub-3940256099942544/6300978111' // Android test ad unit in debug
-            : 'ca-app-pub-1174538697381859/5744335517') // Android real ad unit (bottom_ads)
-      : 'ca-app-pub-3940256099942544/2934735716'; // iOS test ad unit
+  String get _adUnitId {
+    if (kIsWeb) return '';
+    return Platform.isAndroid
+        ? (kDebugMode
+              ? 'ca-app-pub-3940256099942544/6300978111' // Android test ad unit in debug
+              : 'ca-app-pub-1174538697381859/5744335517') // Android real ad unit (bottom_ads)
+        : 'ca-app-pub-3940256099942544/2934735716'; // iOS test ad unit
+  }
 
   @override
   void initState() {
     super.initState();
-    _loadAd();
+    if (!kIsWeb) {
+      _loadAd();
+    }
   }
 
   void _loadAd() {

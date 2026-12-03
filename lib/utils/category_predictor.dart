@@ -1,11 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_ai/firebase_ai.dart';
 import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart';
+import 'package:http/http.dart' as http;
 import 'package:shared_preferences/shared_preferences.dart';
 
 /// Predicts an expense category from a product name using:
@@ -1147,26 +1147,25 @@ class CategoryPredictor {
   }
 
   static Future<String> _callServerAiFallback(String normalized) async {
-    if (kIsWeb) return 'Other';
-    final client = HttpClient();
     try {
       final idToken = await FirebaseAuth.instance.currentUser?.getIdToken();
       if (idToken == null || idToken.isEmpty) return 'Other';
 
-      client.connectionTimeout = const Duration(seconds: 6);
-      final req = await client.postUrl(
-        Uri.parse(
-          'https://us-central1-one-room-2c1a6.cloudfunctions.net/predictExpenseCategory',
-        ),
-      );
-      req.headers.contentType = ContentType.json;
-      req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $idToken');
-      req.write(jsonEncode({'name': normalized}));
+      final resp = await http
+          .post(
+            Uri.parse(
+              'https://us-central1-one-room-2c1a6.cloudfunctions.net/predictExpenseCategory',
+            ),
+            headers: {
+              'Content-Type': 'application/json',
+              'Authorization': 'Bearer $idToken',
+            },
+            body: jsonEncode({'name': normalized}),
+          )
+          .timeout(const Duration(seconds: 8));
 
-      final resp = await req.close().timeout(const Duration(seconds: 8));
       if (resp.statusCode != 200) return 'Other';
-      final body = await resp.transform(utf8.decoder).join();
-      final decoded = jsonDecode(body);
+      final decoded = jsonDecode(resp.body);
       final rawCat =
           (decoded is Map ? decoded['category'] : null)?.toString() ?? '';
       for (final cat in categories) {
@@ -1176,8 +1175,6 @@ class CategoryPredictor {
       }
     } catch (e) {
       debugPrint('CategoryPredictor server fallback error for "$normalized": $e');
-    } finally {
-      client.close();
     }
     return 'Other';
   }

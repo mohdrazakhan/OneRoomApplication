@@ -13,14 +13,15 @@ class MyBannerAd extends StatefulWidget {
 }
 
 class _MyBannerAdState extends State<MyBannerAd> {
-  late BannerAd _bannerAd;
+  BannerAd? _bannerAd;
   bool _isLoaded = false;
 
   @override
   void initState() {
     super.initState();
+    if (kIsWeb) return;
 
-    _bannerAd = BannerAd(
+    final ad = BannerAd(
       size: AdSize.banner,
       adUnitId: kDebugMode
           ? (Platform.isAndroid
@@ -42,15 +43,19 @@ class _MyBannerAdState extends State<MyBannerAd> {
       ),
       request: const AdRequest(),
     );
+    _bannerAd = ad;
 
-    _bannerAd.load().catchError((e) {
+    ad.load().catchError((e) {
       debugPrint('MyBannerAd load error: $e');
-      _bannerAd.dispose();
+      ad.dispose();
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    if (kIsWeb) {
+      return const SizedBox.shrink();
+    }
     // Check Premium Status
     final subService = context.watch<SubscriptionService>();
     // Only hide if user has isAdFree (Premium Plus)
@@ -58,7 +63,7 @@ class _MyBannerAdState extends State<MyBannerAd> {
       return const SizedBox.shrink();
     }
 
-    if (!_isLoaded) return const SizedBox.shrink();
+    if (!_isLoaded || _bannerAd == null) return const SizedBox.shrink();
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -91,9 +96,9 @@ class _MyBannerAdState extends State<MyBannerAd> {
         ),
         // The Ad
         SizedBox(
-          width: _bannerAd.size.width.toDouble(),
-          height: _bannerAd.size.height.toDouble(),
-          child: AdWidget(ad: _bannerAd),
+          width: _bannerAd!.size.width.toDouble(),
+          height: _bannerAd!.size.height.toDouble(),
+          child: AdWidget(ad: _bannerAd!),
         ),
       ],
     );
@@ -101,7 +106,7 @@ class _MyBannerAdState extends State<MyBannerAd> {
 
   @override
   void dispose() {
-    _bannerAd.dispose();
+    _bannerAd?.dispose();
     super.dispose();
   }
 }

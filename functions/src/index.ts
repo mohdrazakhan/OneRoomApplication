@@ -1067,14 +1067,106 @@ export const onRoomAutoCategorize = functions
     }
   });
 
+const ALLOWED_WEB_ORIGINS = new Set([
+  'https://oneroom.living',
+  'https://www.oneroom.living',
+  'https://oneroom.app',
+  'https://www.oneroom.app',
+  'https://one-room-2c1a6.web.app',
+  'https://one-room-2c1a6.firebaseapp.com',
+  'http://localhost:5173',
+  'http://127.0.0.1:5173',
+]);
+
+const AI_USER_DAILY_LIMIT = 30;
+const AI_USER_COOLDOWN_MS = 1500;
+const AI_GLOBAL_DAILY_LIMIT = 2000;
+
+async function checkAndConsumeAiQuota(uid: string): Promise<boolean> {
+  const today = new Date().toISOString().slice(0, 10); // UTC YYYY-MM-DD
+  const nowMs = Date.now();
+  const userRef = db.collection('ai_rate_limits').doc(uid);
+  const globalRef = db.collection('ai_rate_limits').doc('_global');
+
+  return db.runTransaction(async (tx) => {
+    const [userSnap, globalSnap] = await Promise.all([
+      tx.get(userRef),
+      tx.get(globalRef),
+    ]);
+
+    const globalData = globalSnap.data() || {};
+    const globalCount =
+      globalData.date === today ? Number(globalData.count || 0) : 0;
+    if (globalCount >= AI_GLOBAL_DAILY_LIMIT) {
+      return false;
+    }
+
+    const userData = userSnap.data() || {};
+    const lastCallMs = Number(userData.lastCallMs || 0);
+    if (nowMs - lastCallMs < AI_USER_COOLDOWN_MS) {
+      return false;
+    }
+
+    const userCount =
+      userData.date === today ? Number(userData.count || 0) : 0;
+    if (userCount >= AI_USER_DAILY_LIMIT) {
+      return false;
+    }
+
+    tx.set(
+      userRef,
+      {
+        date: today,
+        count: userCount + 1,
+        lastCallMs: nowMs,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    tx.set(
+      globalRef,
+      {
+        date: today,
+        count: globalCount + 1,
+        updatedAt: admin.firestore.FieldValue.serverTimestamp(),
+      },
+      { merge: true },
+    );
+    return true;
+  });
+}
+
 /**
- * Authenticated HTTP fallback for single-item AI category prediction
- * (used when client-side App Check / Play Integrity is unavailable or throttled).
+ * Authenticated, rate-limited HTTP fallback for single-item AI category prediction
+ * (used on Web or when client-side App Check / Play Integrity is unavailable).
  */
-export const predictExpenseCategory = functions.https.onRequest(
-  async (req, res) => {
+export const predictExpenseCategory = functions
+  .runWith({ maxInstances: 10, timeoutSeconds: 15, memory: '256MB' })
+  .https.onRequest(async (req, res) => {
+    const origin = req.headers.origin;
+    if (origin && ALLOWED_WEB_ORIGINS.has(origin)) {
+      res.set('Access-Control-Allow-Origin', origin);
+      res.set('Vary', 'Origin');
+    }
+    res.set('Access-Control-Allow-Methods', 'POST, OPTIONS');
+    res.set('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+
+    if (req.method === 'OPTIONS') {
+      if (origin && !ALLOWED_WEB_ORIGINS.has(origin)) {
+        res.status(403).send('Forbidden');
+        return;
+      }
+      res.status(204).send('');
+      return;
+    }
+
     if (req.method !== 'POST') {
       res.status(405).json({ error: 'Method not allowed' });
+      return;
+    }
+
+    if (origin && !ALLOWED_WEB_ORIGINS.has(origin)) {
+      res.status(403).json({ error: 'Origin not allowed' });
       return;
     }
 
@@ -1085,15 +1177,21 @@ export const predictExpenseCategory = functions.https.onRequest(
     }
 
     const idToken = authHeader.slice(7).trim();
+    let uid: string;
     try {
-      await admin.auth().verifyIdToken(idToken);
+      const decoded = await admin.auth().verifyIdToken(idToken);
+      uid = decoded.uid;
     } catch {
       res.status(401).json({ error: 'Invalid auth token' });
       return;
     }
 
     const rawName = String(req.body?.name || '').trim();
-    const normalized = rawName.toLowerCase().replace(/\s+/g, ' ');
+    const normalized = rawName
+      .toLowerCase()
+      .replace(/["'`\r\n\t\\]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
     if (
       normalized.length < 2 ||
       normalized.length > 60 ||
@@ -1120,6 +1218,14 @@ export const predictExpenseCategory = functions.https.onRequest(
     }
 
     if (cat === 'Other' && normalized.length <= 40) {
+      const allowed = await checkAndConsumeAiQuota(uid);
+      if (!allowed) {
+        res.status(429).json({
+          error: 'Rate limit exceeded. Try again later.',
+          category: 'Other',
+        });
+        return;
+      }
       try {
         const tokenObj = await admin.credential
           .applicationDefault()
@@ -1148,5 +1254,4 @@ export const predictExpenseCategory = functions.https.onRequest(
     }
 
     res.json({ category: cat });
-  },
-);
+  });
