@@ -1078,12 +1078,14 @@ const ALLOWED_WEB_ORIGINS = new Set([
   'http://127.0.0.1:5173',
 ]);
 
-const AI_USER_DAILY_LIMIT = 30;
-const AI_USER_COOLDOWN_MS = 1500;
+const AI_USER_DAILY_LIMIT = 20;
+const AI_USER_MINUTE_LIMIT = 5;
+const AI_USER_COOLDOWN_MS = 2000;
 const AI_GLOBAL_DAILY_LIMIT = 2000;
 
 async function checkAndConsumeAiQuota(uid: string): Promise<boolean> {
   const today = new Date().toISOString().slice(0, 10); // UTC YYYY-MM-DD
+  const currentMinute = new Date().toISOString().slice(0, 16); // UTC YYYY-MM-DDTHH:MM
   const nowMs = Date.now();
   const userRef = db.collection('ai_rate_limits').doc(uid);
   const globalRef = db.collection('ai_rate_limits').doc('_global');
@@ -1107,6 +1109,12 @@ async function checkAndConsumeAiQuota(uid: string): Promise<boolean> {
       return false;
     }
 
+    const minuteCount =
+      userData.minuteKey === currentMinute ? Number(userData.minuteCount || 0) : 0;
+    if (minuteCount >= AI_USER_MINUTE_LIMIT) {
+      return false;
+    }
+
     const userCount =
       userData.date === today ? Number(userData.count || 0) : 0;
     if (userCount >= AI_USER_DAILY_LIMIT) {
@@ -1118,6 +1126,8 @@ async function checkAndConsumeAiQuota(uid: string): Promise<boolean> {
       {
         date: today,
         count: userCount + 1,
+        minuteKey: currentMinute,
+        minuteCount: minuteCount + 1,
         lastCallMs: nowMs,
         updatedAt: admin.firestore.FieldValue.serverTimestamp(),
       },
@@ -1217,7 +1227,13 @@ export const predictExpenseCategory = functions
       } catch {}
     }
 
-    if (cat === 'Other' && normalized.length <= 40) {
+    const isShortProductName =
+      normalized.length <= 35 &&
+      normalized.split(' ').length <= 4 &&
+      !rawName.includes('?') &&
+      !rawName.includes('!');
+
+    if (cat === 'Other' && isShortProductName) {
       const allowed = await checkAndConsumeAiQuota(uid);
       if (!allowed) {
         res.status(429).json({
