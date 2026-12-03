@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 import 'package:flutter/foundation.dart'; // for kIsWeb if needed, generally useful
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,7 +11,11 @@ import 'package:sign_in_with_apple/sign_in_with_apple.dart';
 import 'package:crypto/crypto.dart';
 import 'dart:convert';
 import 'package:image_picker/image_picker.dart'; // Provides XFile
-import '../Models/user_profile.dart';
+import '../models/user_profile.dart';
+import '../screens/auth/login_screen.dart';
+import '../services/local_cache_service.dart';
+import '../services/notification_service.dart';
+import '../utils/image_compressor.dart';
 
 class AuthProvider extends ChangeNotifier {
   final FirebaseAuth _auth = FirebaseAuth.instance;
@@ -30,6 +35,7 @@ class AuthProvider extends ChangeNotifier {
 
   StreamSubscription<User?>? _authSubscription;
   bool _disposed = false;
+  bool _suppressAuthStateForSignup = false;
 
   @override
   void notifyListeners() {
@@ -46,18 +52,52 @@ class AuthProvider extends ChangeNotifier {
   }
 
   AuthProvider() {
+    // Hydrate synchronously from currentUser + LocalCacheService so frame 1
+    // skips the auth loading spinner whenever a cached session exists.
+    final initialUser = _auth.currentUser;
+    if (initialUser != null) {
+      firebaseUser = initialUser;
+      final cachedMap =
+          LocalCacheService().getUserProfileSync(initialUser.uid);
+      if (cachedMap != null) {
+        profile = UserProfile.fromMap(cachedMap, initialUser.uid);
+      }
+      isLoading = false;
+    } else {
+      // Wait for FirebaseAuth's first authStateChanges() emission before
+      // deciding whether the user is signed out (prevents flashing LoginScreen
+      // on cold start while native auth state is hydrating).
+      isLoading = true;
+    }
+
     // listen to auth state changes
     _authSubscription = _auth.authStateChanges().listen(
       (u) async {
-        if (_disposed) return;
+        if (_disposed || _suppressAuthStateForSignup) return;
+        final previousUid = firebaseUser?.uid;
         firebaseUser = u;
         if (u != null) {
-          await _loadOrCreateUserProfile(u);
+          unawaited(LocalCacheService().setLastUid(u.uid));
+          if (profile == null || profile!.uid != u.uid) {
+            final cachedMap = LocalCacheService().getUserProfileSync(u.uid);
+            if (cachedMap != null) {
+              profile = UserProfile.fromMap(cachedMap, u.uid);
+            } else {
+              await _loadProfileFromCacheFast(u);
+            }
+          }
+          isLoading = false;
+          notifyListeners();
+          // Sync latest profile or create missing profile in background
+          unawaited(_loadOrCreateUserProfile(u));
         } else {
+          if (previousUid != null) {
+            unawaited(LocalCacheService().clearUserSession(previousUid));
+          }
           profile = null;
+          isLoading = false;
+          notifyListeners();
         }
-        isLoading = false;
-        notifyListeners();
       },
       onError: (e) {
         if (_disposed) return;
@@ -68,11 +108,47 @@ class AuthProvider extends ChangeNotifier {
     );
   }
 
+  Future<void> _loadProfileFromCacheFast(User u) async {
+    try {
+      final cached = await _db
+          .collection('users')
+          .doc(u.uid)
+          .get(const GetOptions(source: Source.cache));
+      if (cached.exists) {
+        profile = UserProfile.fromDoc(cached);
+      }
+    } catch (_) {
+      // Cache miss is fine; background sync will fetch from server.
+    }
+  }
+
+  Future<DocumentSnapshot<Map<String, dynamic>>> _getDocCacheFallback(
+    DocumentReference<Map<String, dynamic>> docRef,
+  ) async {
+    try {
+      return await docRef.get().timeout(const Duration(seconds: 3));
+    } catch (_) {
+      return await docRef.get(const GetOptions(source: Source.cache));
+    }
+  }
+
+  Future<void> _awaitOfflineFirst(Future<void> operation) async {
+    try {
+      await operation.timeout(const Duration(milliseconds: 400));
+    } on TimeoutException {
+      // Queued locally in Firestore persistence; will sync when online.
+    }
+  }
+
   Future<void> _loadOrCreateUserProfile(User u) async {
     try {
       final docRef = _db.collection('users').doc(u.uid);
-      final snap = await docRef.get();
+      final snap = await _getDocCacheFallback(docRef);
       if (snap.exists) {
+        final data = snap.data();
+        if (data != null) {
+          unawaited(LocalCacheService().saveUserProfile(u.uid, data));
+        }
         profile = UserProfile.fromDoc(snap);
 
         // Update profile if displayName is missing but available in Firebase Auth
@@ -82,10 +158,10 @@ class AuthProvider extends ChangeNotifier {
           debugPrint(
             '🔄 Updating missing displayName for ${u.uid}: ${u.displayName}',
           );
-          await docRef.update({
+          await _awaitOfflineFirst(docRef.update({
             'displayName': u.displayName,
             'updatedAt': FieldValue.serverTimestamp(),
-          });
+          }));
           profile = profile!.copyWith(displayName: u.displayName);
         }
       } else {
@@ -96,10 +172,6 @@ class AuthProvider extends ChangeNotifier {
           // Use email username as fallback and capitalize it
           final emailUsername = u.email!.split('@')[0];
           displayName = _capitalizeDisplayName(emailUsername);
-        }
-        if (displayName.isEmpty && u.phoneNumber != null) {
-          // Use phone number as last resort
-          displayName = 'User ${u.phoneNumber!.substring(0, 4)}';
         }
 
         debugPrint(
@@ -118,12 +190,13 @@ class AuthProvider extends ChangeNotifier {
         debugPrint(
           '📤 Saving profile to Firestore: ${newProfile.toMapForCreate()}',
         );
-        await docRef.set(newProfile.toMapForCreate());
+        await _awaitOfflineFirst(docRef.set(newProfile.toMapForCreate()));
         profile = newProfile;
         debugPrint(
           '✅ Profile created successfully with displayName: "${profile?.displayName}"',
         );
       }
+      if (!_disposed) notifyListeners();
     } catch (e) {
       error = 'Failed to load/create profile: $e';
       debugPrint('❌ Error in _loadOrCreateUserProfile: $e');
@@ -141,10 +214,8 @@ class AuthProvider extends ChangeNotifier {
     required String password,
     String? displayName,
   }) async {
+    _suppressAuthStateForSignup = true;
     try {
-      isLoading = true;
-      notifyListeners();
-
       // Create user account
       final cred = await _auth.createUserWithEmailAndPassword(
         email: email,
@@ -163,8 +234,9 @@ class AuthProvider extends ChangeNotifier {
 
       // Update Firebase Auth displayName FIRST
       await user.updateDisplayName(finalDisplayName);
-      await user
-          .reload(); // Reload to get updated displayName      // Create profile doc in Firestore
+      await user.reload();
+
+      // Create profile doc in Firestore while user is authenticated
       final docRef = _db.collection('users').doc(user.uid);
       final newProfile = UserProfile(
         uid: user.uid,
@@ -179,10 +251,12 @@ class AuthProvider extends ChangeNotifier {
       );
       await docRef.set(newProfile.toMapForCreate());
 
-      firebaseUser = user;
-      profile = newProfile;
+      // Do not auto-login after signup; require explicit sign-in on LoginScreen
+      await _auth.signOut();
+      firebaseUser = null;
+      profile = null;
 
-      debugPrint('✅ Signup complete! DisplayName: ${profile?.displayName}');
+      debugPrint('✅ Signup complete! Redirecting to login.');
     } on FirebaseAuthException catch (e) {
       error = e.message;
       rethrow;
@@ -190,6 +264,7 @@ class AuthProvider extends ChangeNotifier {
       error = e.toString();
       rethrow;
     } finally {
+      _suppressAuthStateForSignup = false;
       isLoading = false;
       notifyListeners();
     }
@@ -197,8 +272,6 @@ class AuthProvider extends ChangeNotifier {
 
   Future<void> signIn({required String email, required String password}) async {
     try {
-      isLoading = true;
-      notifyListeners();
       final cred = await _auth.signInWithEmailAndPassword(
         email: email,
         password: password,
@@ -207,19 +280,21 @@ class AuthProvider extends ChangeNotifier {
       if (firebaseUser != null) {
         await _loadOrCreateUserProfile(firebaseUser!);
       }
+      isLoading = false;
+      notifyListeners();
     } on FirebaseAuthException catch (e) {
       error = e.message;
       rethrow;
     } catch (e) {
       error = e.toString();
       rethrow;
-    } finally {
-      isLoading = false;
-      notifyListeners();
     }
   }
 
   Future<void> signOut() async {
+    LoginScreen.sessionOnboardingSeen = true;
+    await LoginScreen.markOnboardingSeen();
+    await NotificationService().removeToken();
     await _auth.signOut();
     firebaseUser = null;
     profile = null;
@@ -232,7 +307,9 @@ class AuthProvider extends ChangeNotifier {
     isLoading = true;
     notifyListeners();
     try {
-      final snap = await _db.collection('users').doc(firebaseUser!.uid).get();
+      final snap = await _getDocCacheFallback(
+        _db.collection('users').doc(firebaseUser!.uid),
+      );
       if (snap.exists) profile = UserProfile.fromDoc(snap);
     } catch (e) {
       error = e.toString();
@@ -242,23 +319,87 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  static const List<String> _genZAdjectives = [
+    'Neon',
+    'Cosmic',
+    'Chill',
+    'Vibe',
+    'Pixel',
+    'Aura',
+    'Velvet',
+    'Boba',
+    'Mint',
+    'Hyper',
+    'Cloud',
+    'Zesty',
+  ];
+
+  static const List<String> _genZNouns = [
+    'Nova',
+    'Nomad',
+    'Drift',
+    'Spark',
+    'Echo',
+    'Pulse',
+    'Wave',
+    'Orbit',
+    'Ghost',
+    'Byte',
+    'Bloom',
+    'Flex',
+  ];
+
+  /// Generates a fun Gen-Z style display name when a user skips entering one.
+  static String generateGenZName() {
+    final rng = Random();
+    final adj = _genZAdjectives[rng.nextInt(_genZAdjectives.length)];
+    final noun = _genZNouns[rng.nextInt(_genZNouns.length)];
+    return '$adj $noun';
+  }
+
+  /// True if the signed-in user has no real displayName (e.g. phone login)
+  /// or still has an old auto-generated "User +..." phone placeholder.
+  bool get needsDisplayName {
+    if (firebaseUser == null || profile == null) return false;
+    final name = (profile!.displayName ?? '').trim();
+    if (name.isEmpty) return true;
+    return RegExp(r'^User\s*\+\d+').hasMatch(name);
+  }
+
   /// update display name (updates both firebase auth and users collection)
   Future<void> updateDisplayName(String name) async {
     if (firebaseUser == null) return;
-    isLoading = true;
-    notifyListeners();
+    final trimmed = name.trim();
+    if (trimmed.isEmpty) return;
     try {
-      await firebaseUser!.updateDisplayName(name);
-      await _db.collection('users').doc(firebaseUser!.uid).update({
-        'displayName': name,
-      });
-      profile = profile?.copyWith(displayName: name) ?? profile;
+      try {
+        await firebaseUser!.updateDisplayName(trimmed).timeout(
+          const Duration(seconds: 2),
+        );
+      } catch (_) {
+        // Offline or slow network; Firestore update is queued locally.
+      }
+      await _awaitOfflineFirst(
+        _db.collection('users').doc(firebaseUser!.uid).update({
+          'displayName': trimmed,
+        }),
+      );
+      profile = profile?.copyWith(displayName: trimmed) ?? profile;
+      final existingCached = LocalCacheService().getUserProfileSync(
+        firebaseUser!.uid,
+      );
+      if (existingCached != null) {
+        unawaited(
+          LocalCacheService().saveUserProfile(firebaseUser!.uid, {
+            ...existingCached,
+            'displayName': trimmed,
+          }),
+        );
+      }
+      notifyListeners();
     } catch (e) {
       error = e.toString();
       rethrow;
-    } finally {
-      isLoading = false;
-      notifyListeners();
     }
   }
 
@@ -287,6 +428,12 @@ class AuthProvider extends ChangeNotifier {
       // Update local profile
       final snap = await _db.collection('users').doc(firebaseUser!.uid).get();
       if (snap.exists) {
+        final data = snap.data();
+        if (data != null) {
+          unawaited(
+            LocalCacheService().saveUserProfile(firebaseUser!.uid, data),
+          );
+        }
         profile = UserProfile.fromDoc(snap);
       }
 
@@ -327,6 +474,9 @@ class AuthProvider extends ChangeNotifier {
         case 'expensePaymentAlerts':
           updates['expensePaymentAlertsEnabled'] = value;
           break;
+        case 'communityNotifications':
+          updates['communityNotificationsEnabled'] = value;
+          break;
       }
 
       await _db.collection('users').doc(firebaseUser!.uid).update(updates);
@@ -334,6 +484,12 @@ class AuthProvider extends ChangeNotifier {
       // Update local profile
       final snap = await _db.collection('users').doc(firebaseUser!.uid).get();
       if (snap.exists) {
+        final data = snap.data();
+        if (data != null) {
+          unawaited(
+            LocalCacheService().saveUserProfile(firebaseUser!.uid, data),
+          );
+        }
         profile = UserProfile.fromDoc(snap);
       }
 
@@ -355,8 +511,8 @@ class AuthProvider extends ChangeNotifier {
       final storageRef = _storage.ref().child('users/$uid/profile.jpg');
 
       // Upload file
-      // Use putData for cross-platform support (works on web & mobile)
-      final bytes = await imageFile.readAsBytes();
+      // Compress HD image to <= 2 MB and upload with putData
+      final bytes = await ImageCompressor.compressXFileToMax2Mb(imageFile);
       await storageRef.putData(
         bytes,
         SettableMetadata(contentType: 'image/jpeg'),
@@ -418,28 +574,48 @@ class AuthProvider extends ChangeNotifier {
     String currentPassword,
     String newPassword,
   ) async {
-    if (firebaseUser == null || firebaseUser!.email == null) {
-      throw Exception('No user logged in');
+    final user = _auth.currentUser ?? firebaseUser;
+    if (user == null || user.email == null) {
+      throw Exception('No email/password account is signed in.');
+    }
+
+    final hasPasswordProvider = user.providerData.any(
+      (p) => p.providerId == 'password',
+    );
+    if (!hasPasswordProvider) {
+      throw Exception(
+        'This account uses Google/Phone sign-in and does not have a password.',
+      );
     }
 
     try {
       // Re-authenticate user first
       final credential = EmailAuthProvider.credential(
-        email: firebaseUser!.email!,
+        email: user.email!,
         password: currentPassword,
       );
 
-      await firebaseUser!.reauthenticateWithCredential(credential);
+      await user.reauthenticateWithCredential(credential);
 
       // Change password
-      await firebaseUser!.updatePassword(newPassword);
+      await user.updatePassword(newPassword);
     } on FirebaseAuthException catch (e) {
-      if (e.code == 'wrong-password') {
-        throw Exception('Current password is incorrect');
-      } else if (e.code == 'weak-password') {
-        throw Exception('New password is too weak');
-      } else {
-        throw Exception(e.message ?? 'Failed to change password');
+      switch (e.code) {
+        case 'wrong-password':
+        case 'invalid-credential':
+          throw Exception('Current password is incorrect.');
+        case 'weak-password':
+          throw Exception('New password is too weak.');
+        case 'too-many-requests':
+          throw Exception('Too many attempts. Please try again later.');
+        case 'network-request-failed':
+          throw Exception('No internet connection. Please try again.');
+        case 'requires-recent-login':
+          throw Exception(
+            'Please sign out and sign in again to change your password.',
+          );
+        default:
+          throw Exception('Could not change password. Please try again.');
       }
     } catch (e) {
       rethrow;
@@ -454,6 +630,7 @@ class AuthProvider extends ChangeNotifier {
     required Function(String verificationId, int? resendToken) codeSent,
     required Function(String verificationId) codeAutoRetrievalTimeout,
     Duration timeout = const Duration(seconds: 60),
+    int? forceResendingToken,
   }) async {
     try {
       debugPrint('📱 Sending phone verification code for: $phoneNumber');
@@ -461,6 +638,7 @@ class AuthProvider extends ChangeNotifier {
       await _auth.verifyPhoneNumber(
         phoneNumber: phoneNumber,
         timeout: timeout,
+        forceResendingToken: forceResendingToken,
         verificationCompleted: (PhoneAuthCredential credential) async {
           debugPrint('✅ Phone auto-verification successful');
           verificationCompleted(credential);
@@ -487,6 +665,23 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  /// Verify phone credential via OTP and save phone number on current user
+  Future<void> verifyAndUpdatePhoneNumber({
+    required PhoneAuthCredential credential,
+    required String phoneNumber,
+  }) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw Exception('You must be signed in to verify your phone number.');
+    }
+
+    await user.updatePhoneNumber(credential);
+    await updateProfile({
+      'phoneNumber': phoneNumber,
+      'phoneVerified': true,
+    });
+  }
+
   /// Sign in with phone credential
   Future<void> signInWithPhoneCredential(PhoneAuthCredential credential) async {
     try {
@@ -508,7 +703,11 @@ class AuthProvider extends ChangeNotifier {
       debugPrint('✅ Phone sign-in successful: ${user.uid}');
 
       firebaseUser = user;
-      await _loadOrCreateUserProfile(user);
+      final cachedMap = LocalCacheService().getUserProfileSync(user.uid);
+      if (cachedMap != null) {
+        profile = UserProfile.fromMap(cachedMap, user.uid);
+      }
+      unawaited(_loadOrCreateUserProfile(user));
 
       debugPrint('✅ Profile loaded/created for phone user');
     } on FirebaseAuthException catch (e) {
@@ -648,6 +847,115 @@ class AuthProvider extends ChangeNotifier {
     } on FirebaseAuthException catch (e) {
       error = e.message;
       rethrow;
+    } catch (e) {
+      error = e.toString();
+      rethrow;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Soft-delete the currently signed-in user's account.
+  /// Keeps all database records preserved (soft delete only), signs the user out,
+  /// and allows reactivation within 7 days upon logging back in.
+  Future<void> deleteAccount({String? password}) async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw Exception('No signed-in user found.');
+    }
+
+    isLoading = true;
+    error = null;
+    notifyListeners();
+
+    try {
+      final hasPasswordProvider = user.providerData.any(
+        (p) => p.providerId == 'password',
+      );
+
+      if (hasPasswordProvider &&
+          password != null &&
+          password.isNotEmpty &&
+          user.email != null) {
+        final cred = EmailAuthProvider.credential(
+          email: user.email!,
+          password: password,
+        );
+        await user.reauthenticateWithCredential(cred);
+      }
+
+      final uid = user.uid;
+      final userRef = _db.collection('users').doc(uid);
+
+      // Soft-delete only: keep all user data & records intact in Firestore
+      await userRef.update({
+        'isDeleted': true,
+        'deletedAt': FieldValue.serverTimestamp(),
+        'scheduledPermanentDeleteAt': Timestamp.fromDate(
+          DateTime.now().add(const Duration(days: 7)),
+        ),
+      });
+
+      // Hide from Community UI without deleting community records
+      try {
+        final commProfileRef = _db.collection('community_profiles').doc(uid);
+        final commSnap = await commProfileRef.get();
+        if (commSnap.exists) {
+          await commProfileRef.update({'isOptedIn': false});
+        }
+      } catch (e) {
+        debugPrint('deleteAccount: community soft-hide warning -> $e');
+      }
+
+      // Sign out immediately after soft-deletion
+      await NotificationService().removeToken();
+      await _auth.signOut();
+      try {
+        await _googleSignIn.signOut();
+      } catch (_) {}
+
+      profile = null;
+      firebaseUser = null;
+    } on FirebaseAuthException catch (e) {
+      error = e.message ?? e.code;
+      rethrow;
+    } catch (e) {
+      error = e.toString();
+      rethrow;
+    } finally {
+      isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  /// Reactivate a soft-deleted account within the 7-day recovery window.
+  Future<void> reactivateAccount() async {
+    final user = _auth.currentUser;
+    if (user == null) {
+      throw Exception('No signed-in user found.');
+    }
+
+    isLoading = true;
+    error = null;
+    notifyListeners();
+
+    try {
+      final uid = user.uid;
+      await _db.collection('users').doc(uid).update({
+        'isDeleted': false,
+        'deletedAt': FieldValue.delete(),
+        'scheduledPermanentDeleteAt': FieldValue.delete(),
+      });
+
+      final snap = await _db.collection('users').doc(uid).get();
+      if (snap.exists) {
+        final data = snap.data();
+        if (data != null) {
+          unawaited(LocalCacheService().saveUserProfile(uid, data));
+        }
+        profile = UserProfile.fromDoc(snap);
+      }
     } catch (e) {
       error = e.toString();
       rethrow;

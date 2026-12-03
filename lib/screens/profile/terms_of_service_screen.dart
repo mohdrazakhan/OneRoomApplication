@@ -14,7 +14,7 @@ class TermsOfServiceScreen extends StatelessWidget {
           _buildSection(
             title: 'Introduction',
             content:
-                'Welcome to OneRoom! These Terms of Service ("Terms") govern your use of the OneRoom mobile application and services. By using OneRoom, you agree to these Terms. Please read them carefully.',
+                'Welcome to OneRoom! OneRoom is a product and part of its parent company, Urban Blend ("we", "our", or "us"). These Terms of Service ("Terms") govern your use of the OneRoom mobile application and related services. By using OneRoom, you agree to these Terms. Please read them carefully.',
           ),
           _buildSection(
             title: '1. Acceptance of Terms',
@@ -117,7 +117,7 @@ class TermsOfServiceScreen extends StatelessWidget {
           _buildSection(
             title: '11. Intellectual Property',
             content:
-                'The OneRoom app, including its design, features, and content, is owned by us and protected by copyright and other intellectual property laws. You may not copy, modify, distribute, or reverse engineer any part of the service.',
+                'The OneRoom app, including its design, features, trademarks, and content, is owned by Urban Blend (parent company of OneRoom) and protected by copyright and other intellectual property laws. You may not copy, modify, distribute, or reverse engineer any part of the service.',
           ),
           _buildSection(
             title: '12. Disclaimers',
@@ -159,8 +159,8 @@ class TermsOfServiceScreen extends StatelessWidget {
             title: '16. Contact Information',
             content:
                 'If you have questions about these Terms, please contact us:\n\n'
-                'Email: care.oneroom@gmail.com\n'
-                'Phone: +91 8279677833',
+                'Email: care.oneroom@gmail.com / support@oneroom.living\n'
+                'Phone: +91 7906944241',
           ),
           _buildSection(
             title: '17. Governing Law',

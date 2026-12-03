@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
-import '../../Models/fixed_bill.dart';
+import '../../models/fixed_bill.dart';
 
 class FixedBillsView extends StatelessWidget {
   const FixedBillsView({super.key});

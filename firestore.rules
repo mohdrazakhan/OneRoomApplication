@@ -4,7 +4,18 @@ service cloud.firestore {
     // --- WEBSITE STATS RULES ---
     match /appStats/{document=**} {
       allow read: if true;
-      allow write: if false;
+      allow write: if isPanelAdmin();
+    }
+
+    // Public Certificate Verification Portal (oneroom.living/verify)
+    match /certificates/{certificateId} {
+      allow read: if true;
+      allow write: if isPanelAdmin();
+    }
+
+    // Admin broadcast notifications
+    match /admin_notifications/{notificationId} {
+      allow read, write: if isPanelAdmin();
     }
 
     // Allow collection group queries on taskInstances where the caller is the assignee
@@ -12,10 +23,91 @@ service cloud.firestore {
     match /{path=**}/taskInstances/{instanceId} {
       allow read: if isSignedIn() && request.auth.uid == resource.data.assignedTo;
     }
+
+    // Allow collection group queries on auditLog for Web Admin Panel monitoring
+    match /{path=**}/auditLog/{logId} {
+      allow read: if isPanelAdmin();
+    }
     
     // Helper function to check if user is authenticated
     function isSignedIn() {
       return request.auth != null;
+    }
+
+    // Helper function to check if user is creator/developer
+    function isCreator() {
+      return isSignedIn() &&
+             'email' in request.auth.token &&
+             'email_verified' in request.auth.token &&
+             request.auth.token.email_verified == true &&
+             request.auth.token.email == 'mohdrazakhan32@gmail.com';
+    }
+
+    // Helper function to get a user's community role (defaults to 'user')
+    function getCommunityRole(uid) {
+      return exists(/databases/$(database)/documents/community_profiles/$(uid))
+        ? get(/databases/$(database)/documents/community_profiles/$(uid)).data.get('role', 'user')
+        : 'user';
+    }
+
+    // Helper function to check if user is community creator (by email or profile role)
+    function isCommunityCreator() {
+      return isCreator() || (isSignedIn() && getCommunityRole(request.auth.uid) == 'creator');
+    }
+
+    // Helper function for Web Admin Panel & privileged admins
+    function isPanelAdmin() {
+      return isSignedIn() && (
+        ('email' in request.auth.token &&
+         request.auth.token.email == 'admin@oneroom.living') ||
+        ('email' in request.auth.token &&
+         'email_verified' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         request.auth.token.email == 'mohdrazakhan32@gmail.com') ||
+        (exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+         get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('isAdmin', false) == true)
+      );
+    }
+
+    // Helper functions for community staff hierarchy
+    function isCommunityAdmin() {
+      return isCommunityCreator() || (
+        isSignedIn() &&
+        getCommunityRole(request.auth.uid) == 'admin'
+      );
+    }
+
+    function isCommunityModerator() {
+      return isCommunityAdmin() || (
+        isSignedIn() &&
+        getCommunityRole(request.auth.uid) == 'moderator'
+      );
+    }
+
+    // Helper: enforce strict role hierarchy when creating a community block
+    function canBlockTarget(targetUid) {
+      return targetUid != request.auth.uid && (
+        (isCommunityCreator() &&
+         getCommunityRole(targetUid) in ['admin', 'moderator', 'user'] &&
+         (!('blockedByRole' in request.resource.data) || request.resource.data.blockedByRole == 'creator')) ||
+        (!isCommunityCreator() && isCommunityAdmin() &&
+         getCommunityRole(targetUid) in ['moderator', 'user'] &&
+         (!('blockedByRole' in request.resource.data) || request.resource.data.blockedByRole == 'admin')) ||
+        (!isCommunityAdmin() && isCommunityModerator() &&
+         getCommunityRole(targetUid) == 'user' &&
+         (!('blockedByRole' in request.resource.data) || request.resource.data.blockedByRole == 'moderator'))
+      );
+    }
+
+    // Helper: enforce strict role hierarchy when staff unblocks or reviews an appeal
+    // Developer (creator) can review or unblock ANY block, including self-unblock
+    function canReviewOrUnblockBlock(blockData) {
+      return isCommunityCreator() || (
+        blockData.blockedUid != request.auth.uid && (
+          (blockData.get('blockedByRole', 'moderator') == 'admin' && isCommunityAdmin()) ||
+          (!(blockData.get('blockedByRole', 'moderator') in ['creator', 'admin']) && isCommunityModerator())
+        )
+      );
     }
     
     // Helper function to check if user is a member of the room
@@ -34,41 +126,57 @@ service cloud.firestore {
              request.auth.uid in get(/databases/$(database)/documents/rooms/$(roomId)).data.members &&
              get(/databases/$(database)/documents/rooms/$(roomId)).data.members.size() <= 1;
     }
+
+    // Room-level Product Category Override validator
+    function isValidRoomCategoryOverride(data) {
+      return data.keys().hasOnly(['name', 'category', 'updatedBy', 'updatedAt']) &&
+             data.keys().hasAll(['name', 'category', 'updatedBy', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             data.category is string && data.category in ['Food', 'Snacks', 'Groceries', 'Utilities', 'Rent', 'Transport', 'Health', 'Shopping', 'Electronics', 'Maintenance', 'Stationery', 'Fitness', 'Trips', 'Entertainment', 'Cleaning'] &&
+             data.updatedBy == request.auth.uid &&
+             data.updatedAt is timestamp;
+    }
     
     // Users collection
     match /users/{userId} {
-      // Users can read their own profile
-      // AND authenticated users can read other users' profiles (for displaying names)
-      allow read: if isSignedIn();
+      // Authenticated users can read individual profiles (for displaying names/avatars)
+      allow get: if isSignedIn() || isPanelAdmin();
+      // Prevent bulk scraping of all user profiles while keeping member email lookup limit(1) working
+      allow list: if isPanelAdmin() || (isSignedIn() && request.query.limit is int && request.query.limit <= 1);
       
-      // Users can create and update their own profile
-      allow create, update: if isSignedIn() && request.auth.uid == userId;
+      // Users can create their own profile, but cannot self-grant premium or admin privileges
+      allow create: if isSignedIn() && request.auth.uid == userId
+        && (!('subscriptionTier' in request.resource.data) || request.resource.data.subscriptionTier == 'free')
+        && (!('isPremium' in request.resource.data) || request.resource.data.isPremium == false)
+        && (!('isAdmin' in request.resource.data) || request.resource.data.isAdmin == false);
       
-      // No one can delete user profiles
-      allow delete: if false;
+      // Users can update their own profile, but cannot elevate subscription/admin fields; panel admins can manage user profiles
+      allow update: if isPanelAdmin() || (
+        isSignedIn() && request.auth.uid == userId
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['subscriptionTier', 'isPremium', 'isAdmin'])
+      );
+      
+      // Users can delete their own profile (for in-app account deletion); panel admins can also delete
+      allow delete: if isPanelAdmin() || (isSignedIn() && request.auth.uid == userId);
       
       // FCM tokens subcollection (for push notifications)
       match /tokens/{tokenId} {
-        // Users can read, create, update, and delete their own tokens
-        allow read, create, update, delete: if isSignedIn() && request.auth.uid == userId;
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
       
       // Personal Expenses subcollection (Personal Tracker)
       match /personal_expenses/{expenseId} {
-        // Users can full access their own personal expenses
-        allow read, create, update, delete: if isSignedIn() && request.auth.uid == userId;
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
 
       // Udhar Transactions subcollection (Debt Tracker)
       match /udhar_transactions/{udharId} {
-        // Users can full access their own transactions
-        allow read, create, update, delete: if isSignedIn() && request.auth.uid == userId;
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
 
       // Fixed Monthly Bills subcollection
       match /fixed_bills/{billId} {
-        // Users can full access their own bills
-        allow read, create, update, delete: if isSignedIn() && request.auth.uid == userId;
+        allow read, write: if isSignedIn() && request.auth.uid == userId;
       }
     }
     
@@ -79,80 +187,87 @@ service cloud.firestore {
                        request.auth.uid == request.resource.data.createdBy &&
                        request.auth.uid in request.resource.data.members;
       
-      // Anyone authenticated can read room data (needed for join functionality)
-      // This allows users to lookup a room before joining
-      allow read: if isSignedIn();
-      
-      // Members can update room (e.g., add new members)
-      // Also allow update if user is adding themselves to members array
-      allow update: if isSignedIn() && (
+      // Direct document lookup (join flow, deep links, or admin panel)
+      allow get: if isPanelAdmin() || isSignedIn();
+
+      // List query prevention:
+      // Panel admins can list all rooms; members can list their rooms; non-members can only query by joinCode with a limit of 1
+      allow list: if isPanelAdmin() || (isSignedIn() && (
         request.auth.uid in resource.data.members ||
-        (request.auth.uid in request.resource.data.members && 
-         request.resource.data.members.size() == resource.data.members.size() + 1)
+        (resource.data.joinCode != null && request.query.limit <= 1)
+      ));
+      
+      // Room updates:
+      // - Existing members can update room details, but cannot change createdBy
+      // - Non-members joining: ONLY allowed to append themselves to members/memberUids without modifying createdBy
+      allow update: if isSignedIn() && (
+        (request.auth.uid in resource.data.members && request.resource.data.createdBy == resource.data.createdBy) ||
+        (
+          !(request.auth.uid in resource.data.members) &&
+          request.auth.uid in request.resource.data.members &&
+          request.resource.data.members is list &&
+          request.resource.data.members.size() == resource.data.members.size() + 1 &&
+          request.resource.data.members.hasAll(resource.data.members) &&
+          'memberUids' in request.resource.data &&
+          request.resource.data.memberUids is list &&
+          request.auth.uid in request.resource.data.memberUids &&
+          request.resource.data.memberUids.hasAll(resource.data.get('memberUids', [])) &&
+          request.resource.data.memberUids.size() == resource.data.get('memberUids', []).size() + (request.auth.uid in resource.data.get('memberUids', []) ? 0 : 1) &&
+          request.resource.data.createdBy == resource.data.createdBy &&
+          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['members', 'memberUids'])
+        )
       );
       
-      // Creator can delete anytime, or the final remaining member can delete
-      // so orphaned trips are permanently removed.
-      allow delete: if isSignedIn() && (
+      // Panel admins, room creator, or the final remaining member can delete
+      // so orphaned rooms are permanently removed.
+      allow delete: if isPanelAdmin() || (isSignedIn() && (
         request.auth.uid == resource.data.createdBy ||
         (
           request.auth.uid in resource.data.members &&
           resource.data.members.size() <= 1
         )
-      );
+      ));
       
       // Expenses subcollection
       match /expenses/{expenseId} {
-        // Members can create expenses
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
         allow create: if isMemberOfRoom(roomId);
         
-        // Members can read expenses
-        allow read: if isMemberOfRoom(roomId);
-        
-        // Members can update and delete their own expenses
-        allow update, delete: if isMemberOfRoom(roomId);
+        // Any room member can update expenses in their room (collaborative editing, logged in auditLog)
+        allow update: if isMemberOfRoom(roomId);
+
+        // Panel admins, payer, expense creator, or room creator can delete an expense
+        allow delete: if isPanelAdmin() || (isMemberOfRoom(roomId) && (
+          request.auth.uid == resource.data.paidBy ||
+          request.auth.uid == resource.data.createdBy ||
+          isCreatorOfRoom(roomId)
+        ));
       }
       
       // Task categories subcollection
       match /task_categories/{categoryId} {
-        // Members can create categories
-        allow create: if isMemberOfRoom(roomId);
-        
-        // Members can read categories
-        allow read: if isMemberOfRoom(roomId);
-        
-        // Members can update and delete categories
-        allow update, delete: if isMemberOfRoom(roomId);
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
+        allow create, update: if isMemberOfRoom(roomId);
+        allow delete: if isPanelAdmin() || isMemberOfRoom(roomId);
       }
       
       // Tasks subcollection
       match /tasks/{taskId} {
-        // Members can create tasks
-        allow create: if isMemberOfRoom(roomId);
-        
-        // Members can read tasks
-        allow read: if isMemberOfRoom(roomId);
-        
-        // Members can update and delete tasks
-        allow update, delete: if isMemberOfRoom(roomId);
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
+        allow create, update: if isMemberOfRoom(roomId);
+        allow delete: if isPanelAdmin() || isMemberOfRoom(roomId);
       }
 
       // Chats subcollection (room chat messages)
       match /chats/{messageId} {
-        // Members can read and create chat messages
-        allow read: if isMemberOfRoom(roomId);
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
         allow create: if isMemberOfRoom(roomId);
 
-        // Members can update their own messages (for editing)
-        // Or update any message for poll voting, read receipts, or hiding
+        // Members can update poll voting, read receipts, message hiding, or their own messages
         allow update: if isMemberOfRoom(roomId) && (
-          // allow vote updates on polls
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['pollOptions']) ||
-          // allow read receipts (adding to readBy array)
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['readBy']) ||
-          // allow hiding messages (adding to hiddenBy array)
           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['hiddenBy']) ||
-          // allow edits only by the original sender (support legacy sender field names)
           request.auth.uid == resource.data.senderId ||
           request.auth.uid == resource.data.userId ||
           request.auth.uid == resource.data.uid ||
@@ -160,114 +275,115 @@ service cloud.firestore {
           request.auth.uid == resource.data.authorId
         );
 
-        // Temporarily allow any room member to delete any chat message
-        // to unblock message cleanup while we reconcile legacy data shapes.
-        // TODO: tighten to only author/recipient after data backfill.
-        allow delete: if isMemberOfRoom(roomId);
+        // Panel admins, message sender, or room creator can delete messages
+        allow delete: if isPanelAdmin() || (isMemberOfRoom(roomId) && (
+          request.auth.uid == resource.data.senderId ||
+          request.auth.uid == resource.data.userId ||
+          request.auth.uid == resource.data.uid ||
+          request.auth.uid == resource.data.sentBy ||
+          request.auth.uid == resource.data.authorId ||
+          isCreatorOfRoom(roomId)
+        ));
       }
 
       // Payments subcollection (cash settlements between members)
       match /payments/{paymentId} {
-        // Members can create payment records
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
         allow create: if isMemberOfRoom(roomId);
-        
-        // Members can read payment history
-        allow read: if isMemberOfRoom(roomId);
-        
-        // Members can delete payments (in case of mistakes)
-        allow delete: if isMemberOfRoom(roomId);
-        
-        // Prevent updates to maintain payment integrity
+        // Panel admins, payer, payment creator, or room creator can delete a payment record
+        allow delete: if isPanelAdmin() || (isMemberOfRoom(roomId) && (
+          request.auth.uid == resource.data.payerId ||
+          request.auth.uid == resource.data.createdBy ||
+          isCreatorOfRoom(roomId)
+        ));
         allow update: if false;
       }
 
       // Trip media subcollection (shared photos/videos)
       match /media/{mediaId} {
-        allow read, create: if isMemberOfRoom(roomId);
-        // Only room creator can delete media
-        allow delete: if isCreatorOfRoom(roomId);
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
+        allow create: if isMemberOfRoom(roomId);
+        allow delete: if isPanelAdmin() || isCreatorOfRoom(roomId);
         allow update: if false;
       }
 
       // Room points/transactions
       match /pointTransactions/{transactionId} {
-        allow read, create: if isMemberOfRoom(roomId);
-        allow update, delete: if false;
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
+        allow create: if isMemberOfRoom(roomId);
+        allow update: if false;
+        allow delete: if isPanelAdmin();
       }
 
       // Task instances subcollection (scheduled task occurrences)
       match /taskInstances/{instanceId} {
-        // Members can create task instances
         allow create: if isMemberOfRoom(roomId);
-        
-        // Read task instances
-        // - Members of the room can read
-        // - Additionally, allow the assigned user to read their own instances even if no longer a member
-        //   This prevents collectionGroup queries filtered by assignedTo from failing due to stale data
-        allow read: if isMemberOfRoom(roomId) || (
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId) || (
           isSignedIn() && request.auth.uid == resource.data.assignedTo
         );
-        
-        // Members can update task instances (mark complete, swap assignments, etc.)
         allow update: if isMemberOfRoom(roomId);
-        
-        // Members can delete task instances
-        allow delete: if isMemberOfRoom(roomId);
+        allow delete: if isPanelAdmin() || isMemberOfRoom(roomId);
       }
 
-
-
       // Immutable Activity/Audit Log subcollection
-      // - Members of the room can read all audit events for transparency
-      // - Only members can CREATE new entries (app writes on add/edit/delete)
-      // - No one can UPDATE or DELETE existing audit entries (immutability)
       match /auditLog/{logId} {
-        allow read: if isMemberOfRoom(roomId);
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
         allow create: if isMemberOfRoom(roomId);
-        // Allow creator/final member cleanup during permanent room deletion
-        allow delete: if isCreatorOfRoom(roomId) || isFinalMemberOfRoom(roomId);
+        allow delete: if isPanelAdmin() || isCreatorOfRoom(roomId) || isFinalMemberOfRoom(roomId);
         allow update: if false;
       }
 
       // Optional notifications subcollection under room (cleanup-safe)
       match /notifications/{notificationId} {
-        allow read, create: if isMemberOfRoom(roomId);
+        allow read: if isPanelAdmin() || isMemberOfRoom(roomId);
+        allow create: if isMemberOfRoom(roomId);
         allow update: if false;
-        allow delete: if isCreatorOfRoom(roomId) || isFinalMemberOfRoom(roomId);
+        allow delete: if isPanelAdmin() || isCreatorOfRoom(roomId) || isFinalMemberOfRoom(roomId);
+      }
+
+      // Room-level Product Category Overrides subcollection
+      match /category_overrides/{productKey} {
+        allow read: if isMemberOfRoom(roomId);
+        allow create, update: if isMemberOfRoom(roomId) &&
+                                 productKey.size() >= 2 &&
+                                 productKey.size() <= 100 &&
+                                 isValidRoomCategoryOverride(request.resource.data);
+        allow delete: if false;
       }
     }
     
-    // Notifications collection (top-level, not a subcollection)
+    // Notifications collection (top-level)
     match /notifications/{notificationId} {
-      // Users can only read their own notifications
-      allow read: if isSignedIn() && request.auth.uid == resource.data.userId;
+      allow read, delete, update: if isPanelAdmin() || (isSignedIn() && request.auth.uid == resource.data.userId);
       
-      // Any authenticated user can create notifications
-      // This allows the app to create notifications for other users
-      allow create: if isSignedIn() &&
+      // Notifications can be created by panel admins, or by room members targeting valid room activity, or for verified direct chat / friend request notifications
+      allow create: if isPanelAdmin() || (isSignedIn() &&
                        request.resource.data.userId is string &&
                        request.resource.data.roomId is string &&
                        request.resource.data.type is string &&
                        request.resource.data.title is string &&
                        request.resource.data.message is string &&
                        request.resource.data.isRead == false &&
-                       request.resource.data.createdAt is timestamp;
-      
-      // Users can only update their own notifications
-      // Prevents changing roomId, userId, type, etc.
-      allow update: if isSignedIn() && 
-                       request.auth.uid == resource.data.userId &&
-                       request.resource.data.userId == resource.data.userId &&
-                       request.resource.data.roomId == resource.data.roomId &&
-                       request.resource.data.type == resource.data.type;
-      
-      // Users can only delete their own notifications
-      allow delete: if isSignedIn() && request.auth.uid == resource.data.userId;
+                       request.resource.data.createdAt is timestamp &&
+                       (
+                         (request.resource.data.type == 'friend_request' &&
+                          'senderUid' in request.resource.data &&
+                          request.resource.data.senderUid == request.auth.uid) ||
+                         (request.resource.data.type == 'direct_chat' &&
+                          'senderUid' in request.resource.data &&
+                          request.resource.data.senderUid == request.auth.uid &&
+                          'chatId' in request.resource.data &&
+                          request.resource.data.chatId is string &&
+                          request.resource.data.chatId.size() > 0 &&
+                          !request.resource.data.chatId.matches('.*/.*') &&
+                          isDirectChatMember(request.resource.data.chatId)) ||
+                         (!(request.resource.data.type in ['direct_chat', 'friend_request']) &&
+                          isMemberOfRoom(request.resource.data.roomId))
+                       ));
     }
 
     // Bug reports collection (top-level)
     match /bug_reports/{reportId} {
-      // Allow authenticated users to create bug reports
       allow create: if isSignedIn() &&
         request.resource.data.title is string && request.resource.data.title.size() > 0 &&
         request.resource.data.description is string && request.resource.data.description.size() > 5 &&
@@ -276,10 +392,647 @@ service cloud.firestore {
         request.resource.data.attachments is list &&
         request.resource.data.createdAt is timestamp;
 
-      // Allow reporter to read their own reports
-      allow read: if isSignedIn() && request.auth.uid == resource.data.userId;
+      allow read: if isPanelAdmin() || (isSignedIn() && request.auth.uid == resource.data.userId);
+      allow update, delete: if isPanelAdmin();
+    }
 
-      // No updates or deletes by clients (immutable once submitted)
+    // ===============================================================
+    // Assumed Data Models - OneRoom Community Pool Features
+    // ===============================================================
+    //
+    // Collection: community_profiles/{uid}
+    //   - displayName: string (1-60 chars, required)
+    //   - gender: string (1-30 chars, required)
+    //   - avatarUrl: string (optional, <= 1000 chars) or null
+    //   - bio: string (optional, <= 500 chars) or null
+    //   - city: string (optional, <= 100 chars) or null
+    //   - isOptedIn: bool (required)
+    //   - createdAt: timestamp (required, immutable)
+    //   - lastActive: timestamp (required)
+    //   - role: string (optional, in ['user', 'moderator', 'admin', 'creator'])
+    //   - moderationSuspended: bool (optional)
+    //   * NOTE: phone and email are strictly prohibited to prevent PII exposure.
+    //
+    // Collection: community_pool_messages/{messageId}
+    //   - senderUid: string (required, immutable, 1-100 chars)
+    //   - senderName: string (1-60 chars, required)
+    //   - senderGender: string (1-30 chars, required)
+    //   - senderAvatar: string (optional, <= 1000 chars) or null
+    //   - senderRole: string (optional, <= 30 chars) or null
+    //   - text: string (1-2000 chars, required)
+    //   - timestamp: timestamp (required)
+    //   - likes: list of strings (required, <= 10000 items)
+    //   - replyToId: string (optional, <= 100 chars) or null
+    //   - replyToText: string (optional, <= 2000 chars) or null
+    //   - replyToSender: string (optional, <= 60 chars) or null
+    //   - isDeleted: bool (optional)
+    //   - deletedByUid: string (optional, <= 100 chars) or null
+    //   - deletedByRole: string (optional, <= 30 chars) or null
+    //
+    // Collection: community_chat_blocks/{blockId}
+    //   - blockedUid: string (required, 1-100 chars)
+    //   - blockedName: string (optional, <= 100 chars)
+    //   - blockedByUid: string (required, 1-100 chars)
+    //   - blockedByName: string (optional, <= 100 chars)
+    //   - blockedByRole: string (optional, <= 30 chars)
+    //   - reason: string (required, 1-1000 chars)
+    //   - durationMinutes: int (required)
+    //   - blockedAt: timestamp (required)
+    //   - expiresAt: timestamp (optional) or null
+    //   - status: string (required, in ['active', 'appealed', 'unblocked', 'expired'])
+    //   - appealText: string (optional, <= 2000 chars) or null
+    //   - appealSubmittedAt: timestamp (optional) or null
+    //   - appealRepliedAt: timestamp (optional) or null
+    //   - appealDecision: string (optional, <= 50 chars) or null
+    //   - appealReply: string (optional, <= 2000 chars) or null
+    //
+    // Collection: community_mod_applications/{appId}
+    //   - applicantUid: string (required, 1-100 chars)
+    //   - applicantName: string (required, 1-60 chars)
+    //   - applicantGender: string (required, 1-30 chars)
+    //   - applicantAvatar: string (optional, <= 1000 chars) or null
+    //   - applicantEmail: string (optional, <= 100 chars) or null
+    //   - reason: string (required, 1-3000 chars)
+    //   - experience: string (required, 1-3000 chars)
+    //   - submittedAt: timestamp (required)
+    //   - status: string (required, in ['pending', 'accepted', 'rejected'])
+    //   - reviewedByUid: string (optional, <= 100 chars) or null
+    //   - reviewedByName: string (optional, <= 60 chars) or null
+    //   - reviewedAt: timestamp (optional) or null
+    //
+    // Collection: community_market_items/{itemId}
+    //   - sellerUid: string (required, immutable, matches auth.uid)
+    //   - sellerName: string (1-60 chars, required)
+    //   - sellerGender: string (1-30 chars, required)
+    //   - sellerAvatar: string (optional, <= 1000 chars) or null
+    //   - title: string (1-150 chars, required)
+    //   - description: string (1-3000 chars, required)
+    //   - price: number (int or float >= 0, required)
+    //   - category: string (1-50 chars, required)
+    //   - condition: string (1-50 chars, required)
+    //   - imageUrl: string (optional, <= 1000 chars) or null
+    //   - city: string (1-250 chars, required)
+    //   - isSold: bool (required)
+    //   - status: string (optional, 1-30 chars, e.g., 'Available', 'Reserved', 'Sold Out')
+    //   - createdAt: timestamp (required, immutable)
+    //
+    // Collection: community_friend_requests/{requestId}
+    //   - fromUid: string (required, matches auth.uid)
+    //   - fromName: string (1-60 chars, required)
+    //   - fromGender: string (1-30 chars, required)
+    //   - fromAvatar: string (optional, <= 1000 chars) or null
+    //   - toUid: string (required, != auth.uid)
+    //   - toName: string (1-60 chars, required)
+    //   - status: string (required, 'pending' on create, 'accepted'/'declined' on update)
+    //   - timestamp: timestamp (required)
+    //
+    // Collection: community_direct_chats/{chatId}
+    //   - memberUids: list of strings (size >= 2 && <= 10, required, immutable on update)
+    //   - memberNames: map (required)
+    //   - memberGenders: map (required)
+    //   - memberAvatars: map (required)
+    //   - lastMessage: string (<= 5000 chars, required)
+    //   - lastMessageTime: timestamp (required)
+    //   - lastSenderUid: string (required)
+    //   - blockedByUids: list of strings (optional, size <= 10)
+    //   - hiddenForUids: list of strings (optional, size <= 10)
+    //   - blockedByUids: list of strings (optional, size <= 10)
+    //   - hiddenForUids: list of strings (optional, size <= 10)
+    //
+    // Subcollection: community_direct_chats/{chatId}/messages/{messageId}
+    //   - senderUid: string (required, matches auth.uid)
+    //   - text: string (0-3000 chars, required; non-empty unless mediaUrl is provided)
+    //   - timestamp: timestamp (required)
+    //   - isRead: bool (optional)
+    //   - replyToId: string (optional, <= 100 chars) or null
+    //   - replyToText: string (optional, <= 2000 chars) or null
+    //   - replyToSender: string (optional, <= 60 chars) or null
+    //   - mediaUrl: string (optional, <= 1500 chars) or null
+    //   - mediaType: string (optional, in ['image', 'video']) or null
+    //
+    // Collection: community_gender_requests/{reqId}
+    //   - uid: string (required, immutable, 1-100 chars, matches auth.uid on create)
+    //   - userName: string (required, immutable, 1-60 chars)
+    //   - currentGender: string (required, immutable, 1-30 chars)
+    //   - requestedGender: string (required, immutable, in ['male', 'female', 'other'])
+    //   - reason: string (required, immutable, 1-500 chars)
+    //   - status: string (required, 'pending' on create, 'approved'/'rejected' on update)
+    //   - createdAt: timestamp (required, immutable)
+    //   - reviewedByUid: string (optional, <= 100 chars) or null
+    //   - reviewedByName: string (optional, <= 60 chars) or null
+    //   - reviewedAt: timestamp (optional) or null
+    //
+    // ===============================================================
+
+    // Helper: check if caller is member of direct chat thread
+    function isDirectChatMember(chatId) {
+      return isSignedIn() &&
+             exists(/databases/$(database)/documents/community_direct_chats/$(chatId)) &&
+             request.auth.uid in get(/databases/$(database)/documents/community_direct_chats/$(chatId)).data.memberUids;
+    }
+
+    // Helper: ensure a UID list only changes by adding or removing the caller's own UID
+    function isSelfListDelta(oldList, newList) {
+      return oldList is list &&
+             newList is list &&
+             (
+               newList == oldList ||
+               (newList.hasAll(oldList) &&
+                newList.size() == oldList.size() + 1 &&
+                request.auth.uid in newList &&
+                !(request.auth.uid in oldList)) ||
+               (oldList.hasAll(newList) &&
+                oldList.size() == newList.size() + 1 &&
+                request.auth.uid in oldList &&
+                !(request.auth.uid in newList))
+             );
+    }
+
+    // Helper: ensure hiddenForUids only changes via self-delta (hide/unhide self)
+    // or by adding chat members (e.g., mutual unfriend hiding for both members)
+    function isValidHiddenForUidsDelta(oldList, newList, memberUids) {
+      return isSelfListDelta(oldList, newList) ||
+             (oldList is list &&
+              newList is list &&
+              memberUids is list &&
+              newList.hasAll(oldList) &&
+              memberUids.hasAll(newList));
+    }
+
+    // Community Profile validator
+    function isValidCommunityProfile(data) {
+      return data.keys().hasOnly(['displayName', 'gender', 'avatarUrl', 'bio', 'city', 'isOptedIn', 'createdAt', 'lastActive', 'role', 'moderationSuspended', 'isGhostMode', 'ghostName', 'ghostAvatar']) &&
+             data.keys().hasAll(['displayName', 'gender', 'isOptedIn', 'createdAt', 'lastActive']) &&
+             !('email' in data) &&
+             !('phone' in data) &&
+             !('phoneNumber' in data) &&
+             data.displayName is string && data.displayName.size() > 0 && data.displayName.size() <= 60 &&
+             data.gender is string && data.gender.size() > 0 && data.gender.size() <= 30 &&
+             (!('avatarUrl' in data) || data.avatarUrl == null || (data.avatarUrl is string && data.avatarUrl.size() <= 1000)) &&
+             (!('bio' in data) || data.bio == null || (data.bio is string && data.bio.size() <= 500)) &&
+             (!('city' in data) || data.city == null || (data.city is string && data.city.size() <= 100)) &&
+             data.isOptedIn is bool &&
+             data.createdAt is timestamp &&
+             data.lastActive is timestamp &&
+             (!('role' in data) || (data.role is string && data.role in ['user', 'moderator', 'admin', 'creator'])) &&
+             (!('moderationSuspended' in data) || data.moderationSuspended is bool) &&
+             (!('isGhostMode' in data) || data.isGhostMode is bool) &&
+             (!('ghostName' in data) || data.ghostName == null || (data.ghostName is string && data.ghostName.size() <= 60)) &&
+             (!('ghostAvatar' in data) || data.ghostAvatar == null || (data.ghostAvatar is string && data.ghostAvatar.size() <= 1000));
+    }
+
+    // Community Pool Message validator
+    function isValidPoolMessage(data) {
+      return data.keys().hasOnly(['senderUid', 'senderName', 'senderGender', 'senderAvatar', 'senderRole', 'text', 'timestamp', 'likes', 'replyToId', 'replyToText', 'replyToSender', 'isDeleted', 'deletedByUid', 'deletedByRole', 'isGhost']) &&
+             data.keys().hasAll(['senderUid', 'senderName', 'senderGender', 'text', 'timestamp', 'likes']) &&
+             data.senderUid is string && data.senderUid.size() > 0 && data.senderUid.size() <= 100 &&
+             data.senderName is string && data.senderName.size() > 0 && data.senderName.size() <= 60 &&
+             data.senderGender is string && data.senderGender.size() > 0 && data.senderGender.size() <= 30 &&
+             (!('senderAvatar' in data) || data.senderAvatar == null || (data.senderAvatar is string && data.senderAvatar.size() <= 1000)) &&
+             (!('senderRole' in data) || data.senderRole == null || (data.senderRole is string && data.senderRole.size() <= 30)) &&
+             data.text is string && data.text.size() > 0 && data.text.size() <= 2000 &&
+             data.timestamp is timestamp &&
+             data.likes is list && data.likes.size() <= 10000 &&
+             (!('replyToId' in data) || data.replyToId == null || (data.replyToId is string && data.replyToId.size() <= 100)) &&
+             (!('replyToText' in data) || data.replyToText == null || (data.replyToText is string && data.replyToText.size() <= 2000)) &&
+             (!('replyToSender' in data) || data.replyToSender == null || (data.replyToSender is string && data.replyToSender.size() <= 60)) &&
+             (!('isDeleted' in data) || data.isDeleted is bool) &&
+             (!('deletedByUid' in data) || data.deletedByUid == null || (data.deletedByUid is string && data.deletedByUid.size() <= 100)) &&
+             (!('deletedByRole' in data) || data.deletedByRole == null || (data.deletedByRole is string && data.deletedByRole.size() <= 30)) &&
+             (!('isGhost' in data) || data.isGhost is bool);
+    }
+
+    // Community Chat Block & Appeal validator
+    function isValidCommunityBlock(data) {
+      return data.keys().hasOnly(['blockedUid', 'blockedName', 'blockedByUid', 'blockedByName', 'blockedByRole', 'reason', 'durationMinutes', 'blockedAt', 'expiresAt', 'status', 'appealText', 'appealSubmittedAt', 'appealRepliedAt', 'appealDecision', 'appealReply']) &&
+             data.keys().hasAll(['blockedUid', 'blockedByUid', 'reason', 'durationMinutes', 'blockedAt', 'status']) &&
+             data.blockedUid is string && data.blockedUid.size() > 0 && data.blockedUid.size() <= 100 &&
+             data.blockedByUid is string && data.blockedByUid.size() > 0 && data.blockedByUid.size() <= 100 &&
+             (!('blockedName' in data) || (data.blockedName is string && data.blockedName.size() <= 100)) &&
+             (!('blockedByName' in data) || (data.blockedByName is string && data.blockedByName.size() <= 100)) &&
+             (!('blockedByRole' in data) || (data.blockedByRole is string && data.blockedByRole.size() <= 30)) &&
+             data.reason is string && data.reason.size() > 0 && data.reason.size() <= 1000 &&
+             data.durationMinutes is int &&
+             data.blockedAt is timestamp &&
+             (!('expiresAt' in data) || data.expiresAt == null || data.expiresAt is timestamp) &&
+             data.status in ['active', 'appealed', 'unblocked', 'expired'] &&
+             (!('appealText' in data) || data.appealText == null || (data.appealText is string && data.appealText.size() <= 2000)) &&
+             (!('appealSubmittedAt' in data) || data.appealSubmittedAt == null || data.appealSubmittedAt is timestamp) &&
+             (!('appealRepliedAt' in data) || data.appealRepliedAt == null || data.appealRepliedAt is timestamp) &&
+             (!('appealDecision' in data) || data.appealDecision == null || (data.appealDecision is string && data.appealDecision.size() <= 50)) &&
+             (!('appealReply' in data) || data.appealReply == null || (data.appealReply is string && data.appealReply.size() <= 2000));
+    }
+
+    // Community Moderator Application validator
+    function isValidModApplication(data) {
+      return data.keys().hasOnly(['applicantUid', 'applicantName', 'applicantGender', 'applicantAvatar', 'applicantEmail', 'reason', 'experience', 'submittedAt', 'status', 'reviewedByUid', 'reviewedByName', 'reviewedAt']) &&
+             data.keys().hasAll(['applicantUid', 'applicantName', 'applicantGender', 'reason', 'experience', 'submittedAt', 'status']) &&
+             data.applicantUid is string && data.applicantUid.size() > 0 && data.applicantUid.size() <= 100 &&
+             data.applicantName is string && data.applicantName.size() > 0 && data.applicantName.size() <= 60 &&
+             data.applicantGender is string && data.applicantGender.size() > 0 && data.applicantGender.size() <= 30 &&
+             (!('applicantAvatar' in data) || data.applicantAvatar == null || (data.applicantAvatar is string && data.applicantAvatar.size() <= 1000)) &&
+             (!('applicantEmail' in data) || data.applicantEmail == null || (data.applicantEmail is string && data.applicantEmail.size() <= 100)) &&
+             data.reason is string && data.reason.size() > 0 && data.reason.size() <= 3000 &&
+             data.experience is string && data.experience.size() > 0 && data.experience.size() <= 3000 &&
+             data.submittedAt is timestamp &&
+             data.status in ['pending', 'accepted', 'rejected'] &&
+             (!('reviewedByUid' in data) || data.reviewedByUid == null || (data.reviewedByUid is string && data.reviewedByUid.size() <= 100)) &&
+             (!('reviewedByName' in data) || data.reviewedByName == null || (data.reviewedByName is string && data.reviewedByName.size() <= 60)) &&
+             (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is timestamp);
+    }
+
+    // Community Flea Market Item validator
+    function isValidMarketItem(data) {
+      return data.keys().hasOnly(['sellerUid', 'sellerName', 'sellerGender', 'sellerAvatar', 'title', 'description', 'price', 'category', 'condition', 'imageUrl', 'imageUrls', 'city', 'isSold', 'status', 'createdAt']) &&
+             data.keys().hasAll(['sellerUid', 'sellerName', 'sellerGender', 'title', 'description', 'price', 'category', 'condition', 'city', 'isSold', 'createdAt']) &&
+             data.sellerUid is string &&
+             data.sellerName is string && data.sellerName.size() > 0 && data.sellerName.size() <= 60 &&
+             data.sellerGender is string && data.sellerGender.size() > 0 && data.sellerGender.size() <= 30 &&
+             (!('sellerAvatar' in data) || data.sellerAvatar == null || (data.sellerAvatar is string && data.sellerAvatar.size() <= 1000)) &&
+             data.title is string && data.title.size() > 0 && data.title.size() <= 150 &&
+             data.description is string && data.description.size() > 0 && data.description.size() <= 3000 &&
+             (data.price is int || data.price is float) && data.price >= 0 &&
+             data.category is string && data.category.size() > 0 && data.category.size() <= 50 &&
+             data.condition is string && data.condition.size() > 0 && data.condition.size() <= 50 &&
+             (!('imageUrl' in data) || data.imageUrl == null || (data.imageUrl is string && data.imageUrl.size() <= 1000)) &&
+             (!('imageUrls' in data) || (data.imageUrls is list && data.imageUrls.size() <= 6)) &&
+             data.city is string && data.city.size() > 0 && data.city.size() <= 250 &&
+             data.isSold is bool &&
+             (!('status' in data) || (data.status is string && data.status.size() > 0 && data.status.size() <= 30)) &&
+             data.createdAt is timestamp;
+    }
+
+    // Community Friend Request validator
+    function isValidFriendRequest(data) {
+      return data.keys().hasOnly(['fromUid', 'fromName', 'fromGender', 'fromAvatar', 'toUid', 'toName', 'status', 'timestamp']) &&
+             data.keys().hasAll(['fromUid', 'fromName', 'fromGender', 'toUid', 'toName', 'status', 'timestamp']) &&
+             data.fromUid is string && data.fromUid == request.auth.uid &&
+             data.toUid is string && data.toUid != request.auth.uid &&
+             data.fromName is string && data.fromName.size() > 0 && data.fromName.size() <= 60 &&
+             data.toName is string && data.toName.size() > 0 && data.toName.size() <= 60 &&
+             data.fromGender is string && data.fromGender.size() > 0 && data.fromGender.size() <= 30 &&
+             (!('fromAvatar' in data) || data.fromAvatar == null || (data.fromAvatar is string && data.fromAvatar.size() <= 1000)) &&
+             data.status == 'pending' &&
+             data.timestamp is timestamp;
+    }
+
+    // Community Direct Chat Thread validator
+    function isValidDirectChat(data) {
+      return data.keys().hasOnly(['memberUids', 'memberNames', 'memberGenders', 'memberAvatars', 'lastMessage', 'lastMessageTime', 'lastSenderUid', 'blockedByUids', 'hiddenForUids']) &&
+             data.keys().hasAll(['memberUids', 'memberNames', 'memberGenders', 'memberAvatars', 'lastMessage', 'lastMessageTime', 'lastSenderUid']) &&
+             data.memberUids is list && data.memberUids.size() >= 2 && data.memberUids.size() <= 10 &&
+             request.auth.uid in data.memberUids &&
+             data.memberNames is map &&
+             data.memberGenders is map &&
+             data.memberAvatars is map &&
+             data.lastMessage is string && data.lastMessage.size() <= 5000 &&
+             data.lastMessageTime is timestamp &&
+             data.lastSenderUid is string &&
+             (!('blockedByUids' in data) || (data.blockedByUids is list && data.blockedByUids.size() <= 10)) &&
+             (!('hiddenForUids' in data) || (data.hiddenForUids is list && data.hiddenForUids.size() <= 10));
+    }
+
+    // Community Direct Message validator
+    function isValidDirectMessage(data) {
+      return data.keys().hasOnly(['senderUid', 'text', 'timestamp', 'isRead', 'isDelivered', 'replyToId', 'replyToText', 'replyToSender', 'mediaUrl', 'mediaType']) &&
+             data.keys().hasAll(['senderUid', 'text', 'timestamp']) &&
+             data.senderUid is string && data.senderUid == request.auth.uid &&
+             data.text is string && data.text.size() <= 3000 &&
+             (data.text.size() > 0 || ('mediaUrl' in data && data.mediaUrl is string && data.mediaUrl.size() > 0)) &&
+             data.timestamp is timestamp &&
+             (!('isRead' in data) || data.isRead is bool) &&
+             (!('isDelivered' in data) || data.isDelivered is bool) &&
+             (!('replyToId' in data) || data.replyToId == null || (data.replyToId is string && data.replyToId.size() <= 100)) &&
+             (!('replyToText' in data) || data.replyToText == null || (data.replyToText is string && data.replyToText.size() <= 2000)) &&
+             (!('replyToSender' in data) || data.replyToSender == null || (data.replyToSender is string && data.replyToSender.size() <= 60)) &&
+             (!('mediaUrl' in data) || data.mediaUrl == null || (data.mediaUrl is string && data.mediaUrl.size() <= 1500)) &&
+             (!('mediaType' in data) || data.mediaType == null || (data.mediaType is string && data.mediaType in ['image', 'video']));
+    }
+
+    // Community Gender Change Request validator
+    function isValidGenderRequest(data) {
+      return data.keys().hasOnly(['uid', 'userName', 'currentGender', 'requestedGender', 'reason', 'status', 'createdAt', 'reviewedByUid', 'reviewedByName', 'reviewedAt']) &&
+             data.keys().hasAll(['uid', 'userName', 'currentGender', 'requestedGender', 'reason', 'status', 'createdAt']) &&
+             data.uid is string && data.uid.size() > 0 && data.uid.size() <= 100 &&
+             data.userName is string && data.userName.size() > 0 && data.userName.size() <= 60 &&
+             data.currentGender is string && data.currentGender.size() > 0 && data.currentGender.size() <= 30 &&
+             data.requestedGender is string && data.requestedGender in ['male', 'female', 'other'] &&
+             data.reason is string && data.reason.size() > 0 && data.reason.size() <= 500 &&
+             data.status is string && data.status in ['pending', 'approved', 'rejected'] &&
+             data.createdAt is timestamp &&
+             (!('reviewedByUid' in data) || data.reviewedByUid == null || (data.reviewedByUid is string && data.reviewedByUid.size() <= 100)) &&
+             (!('reviewedByName' in data) || data.reviewedByName == null || (data.reviewedByName is string && data.reviewedByName.size() <= 60)) &&
+             (!('reviewedAt' in data) || data.reviewedAt == null || data.reviewedAt is timestamp);
+    }
+
+    // 1. Community Profiles
+    match /community_profiles/{uid} {
+      // Authenticated users can read any community profile
+      allow read: if isSignedIn();
+
+      // Users can only create their own profile; email and phone strictly prohibited.
+      // Non-creators cannot self-assign privileged roles or moderation suspension.
+      allow create: if isSignedIn() && request.auth.uid == uid && isValidCommunityProfile(request.resource.data) &&
+                       (!('role' in request.resource.data) || request.resource.data.role == 'user' || isCreator()) &&
+                       (!('moderationSuspended' in request.resource.data) || request.resource.data.moderationSuspended == false || isCreator());
+
+      // Profile updates:
+      // - Normal user/moderator/admin/creator updating own non-role, non-suspension fields is allowed
+      // - Nobody can change the role of a 'creator', and only isCreator() on their own profile can set role to 'creator'
+      // - Creator (Developer) can change role of non-creator users to 'admin', 'moderator', or 'user'
+      // - Admin can ONLY change role of 'user' or 'moderator' between 'user' and 'moderator'
+      // - Moderator and regular user CANNOT change anyone's role
+      // - moderationSuspended: true can NEVER be written against a creator
+      allow update: if isSignedIn() && isValidCommunityProfile(request.resource.data) &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       !(request.resource.data.get('moderationSuspended', false) == true &&
+                         (resource.data.get('role', 'user') == 'creator' ||
+                          request.resource.data.get('role', 'user') == 'creator')) && (
+        // Case 1: Role is unchanged
+        (request.resource.data.get('role', 'user') == resource.data.get('role', 'user') && (
+          isCreator() ||
+          (isCommunityAdmin() &&
+           request.resource.data.diff(resource.data).affectedKeys().hasOnly(['gender']) &&
+           request.resource.data.gender in ['male', 'female', 'other']
+          ) ||
+          (isCommunityAdmin() &&
+           resource.data.get('role', 'user') != 'creator' &&
+           (request.auth.uid == uid || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'moderationSuspended']))
+          ) ||
+          (request.auth.uid == uid &&
+           request.resource.data.get('moderationSuspended', false) == resource.data.get('moderationSuspended', false)
+          )
+        )) ||
+        // Case 2: Role is being changed
+        (request.resource.data.get('role', 'user') != resource.data.get('role', 'user') &&
+         resource.data.get('role', 'user') != 'creator' && (
+          (isCreator() &&
+           ((request.auth.uid == uid &&
+             request.resource.data.get('role', 'user') == 'creator') ||
+            request.resource.data.get('role', 'user') in ['admin', 'moderator', 'user'])
+          ) ||
+          (isCommunityAdmin() &&
+           resource.data.get('role', 'user') in ['moderator', 'user'] &&
+           request.resource.data.get('role', 'user') in ['moderator', 'user'] &&
+           (request.auth.uid == uid || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role', 'moderationSuspended']))
+          )
+        ))
+      );
+
+      allow delete: if false;
+    }
+
+    // 2. Community Pool Messages (Global Public Chat)
+    match /community_pool_messages/{messageId} {
+      // Authenticated users can read public pool messages
+      allow read: if isSignedIn();
+
+      // Authenticated users can create messages if author matches
+      allow create: if isSignedIn() &&
+                       request.auth.uid == request.resource.data.senderUid &&
+                       (!('isDeleted' in request.resource.data) || request.resource.data.isDeleted == false) &&
+                       isValidPoolMessage(request.resource.data);
+
+      // Updating:
+      // - Users can toggle like on messages
+      // - Author, moderator, admin, or creator can soft-delete (set isDeleted: true)
+      // - Creator can restore message (set isDeleted: false)
+      allow update: if isSignedIn() &&
+                       isValidPoolMessage(request.resource.data) &&
+                       request.resource.data.senderUid == resource.data.senderUid &&
+                       request.resource.data.timestamp == resource.data.timestamp &&
+                       request.resource.data.text == resource.data.text &&
+                       (
+                         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likes'])) ||
+                         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isDeleted', 'deletedByUid', 'deletedByRole']) &&
+                          request.resource.data.get('isDeleted', false) == true &&
+                          (request.auth.uid == resource.data.senderUid || isCommunityModerator())
+                         ) ||
+                         (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isDeleted', 'deletedByUid', 'deletedByRole']) &&
+                          request.resource.data.get('isDeleted', true) == false &&
+                          isCreator()
+                         )
+                       );
+
+      // Deleting: only message author or creator can delete
+      allow delete: if isSignedIn() && (request.auth.uid == resource.data.senderUid || isCreator());
+    }
+
+    // 3. Community Flea Market Items
+    match /community_market_items/{itemId} {
+      // Authenticated users can read market items
+      allow read: if isSignedIn();
+
+      // Authenticated users can create items if sellerUid matches auth.uid
+      allow create: if isSignedIn() &&
+                       request.auth.uid == request.resource.data.sellerUid &&
+                       isValidMarketItem(request.resource.data);
+
+      // Seller can update their own item (e.g. mark as sold)
+      allow update: if isSignedIn() &&
+                       request.auth.uid == resource.data.sellerUid &&
+                       request.resource.data.sellerUid == resource.data.sellerUid &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       isValidMarketItem(request.resource.data);
+
+      // Seller can delete their own item
+      allow delete: if isSignedIn() && request.auth.uid == resource.data.sellerUid;
+    }
+
+    // 4. Community Friend Requests
+    match /community_friend_requests/{requestId} {
+      // Read: if user is sender or recipient
+      allow read: if isSignedIn() &&
+                     (request.auth.uid == resource.data.fromUid || request.auth.uid == resource.data.toUid);
+
+      // Create: if user is sender
+      allow create: if isSignedIn() &&
+                       request.auth.uid == request.resource.data.fromUid &&
+                       isValidFriendRequest(request.resource.data);
+
+      // Update: recipient can update status (accept/decline)
+      allow update: if isSignedIn() &&
+                       request.auth.uid == resource.data.toUid &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']) &&
+                       request.resource.data.status in ['accepted', 'declined'];
+
+      allow delete: if isSignedIn() && (request.auth.uid == resource.data.fromUid || request.auth.uid == resource.data.toUid);
+    }
+
+    // 5. Community Direct Chats & Subcollection Messages
+    match /community_direct_chats/{chatId} {
+      // Read/write only if user is in memberUids
+      allow get: if isSignedIn() && (resource == null || request.auth.uid in resource.data.memberUids);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.memberUids;
+
+      allow create: if isSignedIn() &&
+                       request.auth.uid in request.resource.data.memberUids &&
+                       isValidDirectChat(request.resource.data);
+
+      allow update: if isSignedIn() &&
+                       request.auth.uid in resource.data.memberUids &&
+                       request.resource.data.memberUids == resource.data.memberUids &&
+                       isSelfListDelta(
+                         resource.data.get('blockedByUids', []),
+                         request.resource.data.get('blockedByUids', [])
+                       ) &&
+                       isValidHiddenForUidsDelta(
+                         resource.data.get('hiddenForUids', []),
+                         request.resource.data.get('hiddenForUids', []),
+                         resource.data.memberUids
+                       ) &&
+                       isValidDirectChat(request.resource.data);
+
+      allow delete: if false;
+
+      // Subcollection messages: only chat members can read/create messages
+      match /messages/{messageId} {
+        allow read: if isDirectChatMember(chatId);
+
+        allow create: if isDirectChatMember(chatId) &&
+                         (!('blockedByUids' in get(/databases/$(database)/documents/community_direct_chats/$(chatId)).data) || get(/databases/$(database)/documents/community_direct_chats/$(chatId)).data.blockedByUids.size() == 0) &&
+                         request.resource.data.senderUid == request.auth.uid &&
+                         isValidDirectMessage(request.resource.data);
+
+        allow update: if isDirectChatMember(chatId) &&
+                         request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead', 'isDelivered']) &&
+                         (!('isRead' in request.resource.data) || request.resource.data.isRead is bool) &&
+                         (!('isDelivered' in request.resource.data) || request.resource.data.isDelivered is bool);
+
+        allow delete: if isDirectChatMember(chatId) && request.auth.uid == resource.data.senderUid;
+      }
+    }
+
+    // 6. Community Chat Blocks & Appeals
+    match /community_chat_blocks/{blockId} {
+      // Read: only the blocked user or community staff (moderator/admin/creator) can read blocks
+      allow read: if isSignedIn() && (resource.data.blockedUid == request.auth.uid || isCommunityModerator());
+
+      // Create: enforce strict staff role hierarchy
+      allow create: if isSignedIn() &&
+                       request.auth.uid == request.resource.data.blockedByUid &&
+                       isValidCommunityBlock(request.resource.data) &&
+                       canBlockTarget(request.resource.data.blockedUid);
+
+      // Update:
+      // - Blocked user submitting appeal (status: 'appealed')
+      // - Blocked user auto-unblocking due to SLA (status: 'expired'), NEVER for creator blocks
+      // - Staff reviewing appeal or manually unblocking, strictly respecting blocker role hierarchy and never self-unblocking
+      allow update: if isSignedIn() &&
+                       isValidCommunityBlock(request.resource.data) &&
+                       request.resource.data.blockedUid == resource.data.blockedUid &&
+                       request.resource.data.blockedByUid == resource.data.blockedByUid &&
+                       request.resource.data.get('blockedByRole', 'moderator') == resource.data.get('blockedByRole', 'moderator') &&
+                       request.resource.data.blockedAt == resource.data.blockedAt &&
+                       request.resource.data.reason == resource.data.reason &&
+                       request.resource.data.durationMinutes == resource.data.durationMinutes &&
+                       (
+                         // Case 1: Blocked user submitting appeal
+                         (request.auth.uid == resource.data.blockedUid &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['appealText', 'appealSubmittedAt', 'status', 'appealDecision']) &&
+                          request.resource.data.status == 'appealed') ||
+
+                         // Case 2: Staff reviewing appeal or manually unblocking (respecting blocker role hierarchy, never self)
+                         (canReviewOrUnblockBlock(resource.data) &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'appealDecision', 'appealReply', 'appealRepliedAt', 'expiresAt'])) ||
+
+                         // Case 3: SLA auto-unblock by blocked user when moderator (60m) or admin (180m) exceeded reply deadline
+                         // Developer (creator) blocks NEVER auto-unblock via SLA
+                         (request.auth.uid == resource.data.blockedUid &&
+                          resource.data.status == 'appealed' &&
+                          resource.data.get('blockedByRole', 'moderator') != 'creator' &&
+                          resource.data.appealSubmittedAt is timestamp &&
+                          request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'appealDecision', 'appealReply']) &&
+                          request.resource.data.status == 'expired' &&
+                          (
+                            (resource.data.get('blockedByRole', 'moderator') == 'moderator' && request.time > resource.data.appealSubmittedAt + duration.value(60, 'm')) ||
+                            (resource.data.get('blockedByRole', 'moderator') == 'admin' && request.time > resource.data.appealSubmittedAt + duration.value(180, 'm'))
+                          )
+                         )
+                       );
+
+      // Delete: only creator can delete block records
+      allow delete: if isCommunityCreator();
+    }
+
+    // 7. Community Moderator Applications
+    match /community_mod_applications/{appId} {
+      // Read: only the applicant or community admins/creator can read applications
+      allow read: if isSignedIn() && (resource.data.applicantUid == request.auth.uid || isCommunityAdmin());
+
+      // Create: authenticated users can submit an application for moderator role
+      allow create: if isSignedIn() &&
+                       request.auth.uid == request.resource.data.applicantUid &&
+                       request.resource.data.status == 'pending' &&
+                       isValidModApplication(request.resource.data);
+
+      // Update: only community admins/creator (excluding the applicant) can accept or reject applications
+      allow update: if isCommunityAdmin() &&
+                       isValidModApplication(request.resource.data) &&
+                       request.resource.data.applicantUid == resource.data.applicantUid &&
+                       request.resource.data.reason == resource.data.reason &&
+                       request.resource.data.experience == resource.data.experience &&
+                       request.resource.data.submittedAt == resource.data.submittedAt &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewedAt']) &&
+                       request.resource.data.status in ['accepted', 'rejected'] &&
+                       request.auth.uid != resource.data.applicantUid;
+
+      // Delete: only creator can delete applications
+      allow delete: if isCreator();
+    }
+
+    // 8. Community Gender Change Requests
+    match /community_gender_requests/{reqId} {
+      // Read: ONLY the requester, Admins, and Developer (NOT moderators or other users)
+      allow read: if isSignedIn() && (resource.data.uid == request.auth.uid || isCommunityAdmin());
+
+      // Create: authenticated user submitting their own pending request
+      allow create: if isSignedIn() &&
+                       request.resource.data.uid == request.auth.uid &&
+                       request.resource.data.status == 'pending' &&
+                       !('reviewedByUid' in request.resource.data) &&
+                       !('reviewedByName' in request.resource.data) &&
+                       !('reviewedAt' in request.resource.data) &&
+                       isValidGenderRequest(request.resource.data);
+
+      // Update: Developer or Admin only can approve or reject
+      allow update: if isCommunityAdmin() &&
+                       isValidGenderRequest(request.resource.data) &&
+                       request.resource.data.uid == resource.data.uid &&
+                       request.resource.data.userName == resource.data.userName &&
+                       request.resource.data.currentGender == resource.data.currentGender &&
+                       request.resource.data.requestedGender == resource.data.requestedGender &&
+                       request.resource.data.reason == resource.data.reason &&
+                       request.resource.data.createdAt == resource.data.createdAt &&
+                       request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'reviewedByUid', 'reviewedByName', 'reviewedAt']) &&
+                       request.resource.data.status in ['approved', 'rejected'];
+
+      // Delete: only creator can delete gender change requests
+      allow delete: if isCommunityCreator();
+    }
+
+    // Global Shared Product-to-Category Lookup validator
+    function isValidProductCategory(data) {
+      return data.keys().hasOnly(['name', 'category', 'source', 'updatedAt']) &&
+             data.keys().hasAll(['name', 'category', 'source', 'updatedAt']) &&
+             data.name is string && data.name.size() >= 2 && data.name.size() <= 60 &&
+             data.category is string && data.category in ['Food', 'Snacks', 'Groceries', 'Utilities', 'Rent', 'Transport', 'Health', 'Shopping', 'Electronics', 'Maintenance', 'Stationery', 'Fitness', 'Trips', 'Entertainment', 'Cleaning'] &&
+             data.source is string && data.source == 'ai' &&
+             data.updatedAt is timestamp;
+    }
+
+    // 9. Global Shared Product-to-Category Lookup
+    // Collection: product_categories/{productKey}
+    //   - name: string (2-60 chars, required)
+    //   - category: string (required, in ['Food', 'Snacks', 'Groceries', 'Utilities', 'Rent', 'Transport', 'Health', 'Shopping', 'Electronics', 'Maintenance', 'Stationery', 'Fitness', 'Trips', 'Entertainment', 'Cleaning'])
+    //   - source: string (required, 'ai')
+    //   - updatedAt: timestamp (required)
+    match /product_categories/{productKey} {
+      allow read: if isSignedIn();
+      allow create: if isSignedIn() &&
+                       productKey.size() >= 2 &&
+                       productKey.size() <= 100 &&
+                       isValidProductCategory(request.resource.data);
       allow update, delete: if false;
     }
   }

@@ -1,6 +1,6 @@
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
-import '../../Models/personal_expense.dart';
+import '../../models/personal_expense.dart';
 
 class ExpensePieChart extends StatefulWidget {
   final List<PersonalExpense> expenses;

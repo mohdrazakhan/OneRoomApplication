@@ -9,9 +9,9 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../Models/chat_message.dart';
-import '../../Models/expense.dart';
-import '../../Models/payment.dart';
+import '../../models/chat_message.dart';
+import '../../models/expense.dart';
+import '../../models/payment.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/chat_service.dart';
 import '../../services/firestore_service.dart';

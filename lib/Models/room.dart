@@ -1,4 +1,4 @@
-// lib/Models/room.dart
+// lib/models/room.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'expense.dart';
 

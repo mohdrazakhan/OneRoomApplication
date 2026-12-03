@@ -1,4 +1,4 @@
-// lib/Models/expense.dart
+// lib/models/expense.dart
 // Firestore helper: rooms, expenses, users
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'payment.dart';
@@ -198,14 +198,22 @@ class ExpenseCategory {
   });
 
   static const categories = [
-    ExpenseCategory(name: 'Food', icon: '🍔', colorValue: 0xFFFF9800),
-    ExpenseCategory(name: 'Groceries', icon: '🛒', colorValue: 0xFF4CAF50),
-    ExpenseCategory(name: 'Utilities', icon: '💡', colorValue: 0xFFFFC107),
-    ExpenseCategory(name: 'Rent', icon: '🏠', colorValue: 0xFF2196F3),
-    ExpenseCategory(name: 'Transport', icon: '🚗', colorValue: 0xFF9C27B0),
-    ExpenseCategory(name: 'Entertainment', icon: '🎬', colorValue: 0xFFE91E63),
-    ExpenseCategory(name: 'Cleaning', icon: '🧹', colorValue: 0xFF009688),
-    ExpenseCategory(name: 'Other', icon: '📝', colorValue: 0xFF607D8B),
+    ExpenseCategory(name: 'Food', icon: '🍽️', colorValue: 0xFFFF7043),
+    ExpenseCategory(name: 'Snacks', icon: '🍕', colorValue: 0xFFEA580C),
+    ExpenseCategory(name: 'Groceries', icon: '🛒', colorValue: 0xFF43A047),
+    ExpenseCategory(name: 'Utilities', icon: '⚡', colorValue: 0xFFF59E0B),
+    ExpenseCategory(name: 'Rent', icon: '🏡', colorValue: 0xFF3B82F6),
+    ExpenseCategory(name: 'Transport', icon: '🚕', colorValue: 0xFF8B5CF6),
+    ExpenseCategory(name: 'Health', icon: '💊', colorValue: 0xFFEF4444),
+    ExpenseCategory(name: 'Shopping', icon: '🛍️', colorValue: 0xFFEC4899),
+    ExpenseCategory(name: 'Electronics', icon: '💻', colorValue: 0xFF0EA5E9),
+    ExpenseCategory(name: 'Maintenance', icon: '🛠️', colorValue: 0xFFF97316),
+    ExpenseCategory(name: 'Stationery', icon: '📚', colorValue: 0xFF4F46E5),
+    ExpenseCategory(name: 'Fitness', icon: '💪', colorValue: 0xFF16A34A),
+    ExpenseCategory(name: 'Trips', icon: '✈️', colorValue: 0xFF0891B2),
+    ExpenseCategory(name: 'Entertainment', icon: '🎮', colorValue: 0xFFD946EF),
+    ExpenseCategory(name: 'Cleaning', icon: '🧽', colorValue: 0xFF14B8A6),
+    ExpenseCategory(name: 'Other', icon: '📦', colorValue: 0xFF64748B),
   ];
 
   static ExpenseCategory getCategory(String name) {

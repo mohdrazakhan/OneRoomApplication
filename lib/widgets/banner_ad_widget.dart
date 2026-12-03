@@ -1,3 +1,5 @@
+import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 import 'package:provider/provider.dart';
@@ -20,9 +22,17 @@ class _MyBannerAdState extends State<MyBannerAd> {
 
     _bannerAd = BannerAd(
       size: AdSize.banner,
-      adUnitId: 'ca-app-pub-1174538697381859/5744335517', // Real Ad Unit ID
+      adUnitId: kDebugMode
+          ? (Platform.isAndroid
+                ? 'ca-app-pub-3940256099942544/6300978111'
+                : 'ca-app-pub-3940256099942544/2934735716')
+          : 'ca-app-pub-1174538697381859/5744335517', // Real Ad Unit ID
       listener: BannerAdListener(
         onAdLoaded: (ad) {
+          if (!mounted) {
+            ad.dispose();
+            return;
+          }
           setState(() => _isLoaded = true);
         },
         onAdFailedToLoad: (ad, error) {
@@ -33,7 +43,10 @@ class _MyBannerAdState extends State<MyBannerAd> {
       request: const AdRequest(),
     );
 
-    _bannerAd.load();
+    _bannerAd.load().catchError((e) {
+      debugPrint('MyBannerAd load error: $e');
+      _bannerAd.dispose();
+    });
   }
 
   @override

@@ -10,23 +10,52 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart' hide Task;
 import 'package:flutter/foundation.dart';
 import 'package:image_picker/image_picker.dart'; // For XFile
-import '../Models/expense.dart';
-import '../Models/personal_expense.dart';
-import '../Models/room_notification.dart';
-import '../Models/task.dart';
-import '../Models/udhar_transaction.dart';
-import '../Models/fixed_bill.dart';
-import '../Models/task_category.dart';
-import '../Models/trip.dart';
-import '../Models/trip_expense.dart';
+import '../models/expense.dart';
+import '../models/personal_expense.dart';
+import '../models/room_notification.dart';
+import '../utils/image_compressor.dart';
+import '../models/task.dart';
+import '../models/udhar_transaction.dart';
+import '../models/fixed_bill.dart';
+import '../models/task_category.dart';
+import 'local_cache_service.dart';
+import 'sound_effect_service.dart';
 
 class FirestoreService {
   final FirebaseFirestore _db = FirebaseFirestore.instance;
+  final LocalCacheService _cache = LocalCacheService();
 
-  // Simple in-memory cache for user profiles to speed up repeated lookups
-  final Map<String, Map<String, dynamic>> _profileCache = {};
+  // Persistent + in-memory cache for user profiles to speed up repeated lookups
+  late final Map<String, Map<String, dynamic>> _profileCache =
+      _cache.getMemberProfilesSync();
 
   bool _isSyncingInProgress = false;
+
+  /// Races a Firestore write against a short timeout so offline writes
+  /// return immediately after being queued in local SQLite persistence,
+  /// while still syncing automatically when connectivity returns.
+  Future<void> _awaitOfflineFirst(
+    Future<void> operation, {
+    Duration timeout = const Duration(milliseconds: 400),
+  }) async {
+    try {
+      await operation.timeout(timeout);
+    } on TimeoutException {
+      // Queued locally in Firestore persistence; will sync when online.
+    }
+  }
+
+  /// Reads a document with cache fallback when offline or slow.
+  Future<DocumentSnapshot> _getDocCacheFallback(
+    DocumentReference docRef, {
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    try {
+      return await docRef.get().timeout(timeout);
+    } catch (_) {
+      return await docRef.get(const GetOptions(source: Source.cache));
+    }
+  }
 
   static const String _alphaNumericChars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -38,7 +67,7 @@ class FirestoreService {
     ).join();
   }
 
-  Future<String> _generateUniqueTripJoinCode() async {
+  Future<String> _generateUniqueRoomJoinCode() async {
     for (var i = 0; i < 10; i++) {
       final code = _generateAlphaNumericCode(length: 6);
       final exists = await _rooms
@@ -72,88 +101,26 @@ class FirestoreService {
   }
 
   Future<void> addPersonalExpense(String uid, PersonalExpense expense) async {
-    await personalExpensesRef(uid).add({
-      ...expense.toMap(),
-      'date':
-          FieldValue.serverTimestamp(), // Ensure server timestamp on creation
-    });
+    await _awaitOfflineFirst(
+      personalExpensesRef(uid).add({
+        ...expense.toMap(),
+        'date':
+            FieldValue.serverTimestamp(), // Ensure server timestamp on creation
+      }),
+    );
   }
 
   Future<void> updatePersonalExpense(
     String uid,
     PersonalExpense expense,
   ) async {
-    await personalExpensesRef(uid).doc(expense.id).update(expense.toMap());
+    await _awaitOfflineFirst(
+      personalExpensesRef(uid).doc(expense.id).update(expense.toMap()),
+    );
   }
 
   Future<void> deletePersonalExpense(String uid, String expenseId) async {
-    await personalExpensesRef(uid).doc(expenseId).delete();
-  }
-
-  /// ---------------------------
-  ///       TRIP PLANNER
-  /// ---------------------------
-
-  CollectionReference tripsRef(String uid) =>
-      _users.doc(uid).collection('trips');
-
-  CollectionReference tripExpensesRef(String uid, String tripId) =>
-      tripsRef(uid).doc(tripId).collection('expenses');
-
-  Stream<List<Trip>> streamTrips(String uid) {
-    return tripsRef(uid)
-        .orderBy('createdAt', descending: true)
-        .snapshots()
-        .map((snap) => snap.docs.map((doc) => Trip.fromDoc(doc)).toList());
-  }
-
-  Future<String> createTrip(String uid, Trip trip) async {
-    final doc = tripsRef(uid).doc();
-    await doc.set({...trip.toMap(), 'createdAt': FieldValue.serverTimestamp()});
-    return doc.id;
-  }
-
-  Future<void> updateTrip(String uid, Trip trip) async {
-    await tripsRef(uid).doc(trip.id).update(trip.toMap());
-  }
-
-  Future<void> deleteTrip(String uid, String tripId) async {
-    final expenses = await tripExpensesRef(uid, tripId).get();
-    for (final doc in expenses.docs) {
-      await doc.reference.delete();
-    }
-    await tripsRef(uid).doc(tripId).delete();
-  }
-
-  Stream<List<TripExpense>> streamTripExpenses(String uid, String tripId) {
-    return tripExpensesRef(uid, tripId)
-        .orderBy('createdAt', descending: true)
-        .snapshots()
-        .map(
-          (snap) => snap.docs.map((doc) => TripExpense.fromDoc(doc)).toList(),
-        );
-  }
-
-  Future<String> addTripExpense(
-    String uid,
-    String tripId,
-    TripExpense expense,
-  ) async {
-    final doc = tripExpensesRef(uid, tripId).doc();
-    await doc.set({
-      ...expense.toMap(),
-      'tripId': tripId,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-    return doc.id;
-  }
-
-  Future<void> deleteTripExpense(
-    String uid,
-    String tripId,
-    String expenseId,
-  ) async {
-    await tripExpensesRef(uid, tripId).doc(expenseId).delete();
+    await _awaitOfflineFirst(personalExpensesRef(uid).doc(expenseId).delete());
   }
 
   /// -----------------------------------------------------------------------
@@ -199,16 +166,16 @@ class FirestoreService {
     _isSyncingInProgress = true;
 
     try {
-      // 1. Fetch ALL personal expenses client-side to avoid Firestore index issues
-      final existingSnap = await personalExpensesRef(uid).get();
+      // 1. Fetch only previously room-synced personal expenses
+      final existingSnap = await personalExpensesRef(
+        uid,
+      ).where('isRoomSync', isEqualTo: true).get();
       final existingSynced = <String, DocumentReference>{}; // srcId -> docRef
       for (final doc in existingSnap.docs) {
         final data = doc.data() as Map<String, dynamic>? ?? {};
-        if (data['isRoomSync'] == true) {
-          final srcId = data['sourceRoomExpenseId'] as String?;
-          if (srcId != null && srcId.isNotEmpty) {
-            existingSynced[srcId] = doc.reference;
-          }
+        final srcId = data['sourceRoomExpenseId'] as String?;
+        if (srcId != null && srcId.isNotEmpty) {
+          existingSynced[srcId] = doc.reference;
         }
       }
 
@@ -216,13 +183,21 @@ class FirestoreService {
       final roomsSnap = await _rooms.where('members', arrayContains: uid).get();
       int added = 0;
 
+      final now = DateTime.now();
+      final monthStart = DateTime(now.year, now.month, 1);
+      final monthStartTs = Timestamp.fromDate(monthStart);
+
       for (final roomDoc in roomsSnap.docs) {
         final roomData = roomDoc.data() as Map<String, dynamic>? ?? {};
         final roomName = (roomData['name'] ?? 'Room') as String;
         final roomId = roomDoc.id;
 
-        // 3. Fetch expenses for this room
-        final expSnap = await _rooms.doc(roomId).collection('expenses').get();
+        // 3. Fetch only current month's expenses for this room
+        final expSnap = await _rooms
+            .doc(roomId)
+            .collection('expenses')
+            .where('createdAt', isGreaterThanOrEqualTo: monthStartTs)
+            .get();
 
         for (final expDoc in expSnap.docs) {
           final expData = expDoc.data() as Map<String, dynamic>? ?? {};
@@ -322,17 +297,21 @@ class FirestoreService {
   }
 
   Future<void> addUdhar(String uid, UdharTransaction udhar) async {
-    await udharRef(
-      uid,
-    ).add({...udhar.toMap(), 'createdAt': FieldValue.serverTimestamp()});
+    await _awaitOfflineFirst(
+      udharRef(
+        uid,
+      ).add({...udhar.toMap(), 'createdAt': FieldValue.serverTimestamp()}),
+    );
   }
 
   Future<void> updateUdhar(String uid, UdharTransaction udhar) async {
-    await udharRef(uid).doc(udhar.id).update(udhar.toMap());
+    await _awaitOfflineFirst(
+      udharRef(uid).doc(udhar.id).update(udhar.toMap()),
+    );
   }
 
   Future<void> deleteUdhar(String uid, String id) async {
-    await udharRef(uid).doc(id).delete();
+    await _awaitOfflineFirst(udharRef(uid).doc(id).delete());
   }
 
   Future<String> uploadUdharPersonImage(XFile imageFile, String uid) async {
@@ -343,8 +322,8 @@ class FirestoreService {
         'udhar_images/$uid/$fileName',
       );
 
-      final bytes = await imageFile.readAsBytes();
-      await ref.putData(bytes);
+      final bytes = await ImageCompressor.compressXFileToMax2Mb(imageFile);
+      await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
       return await ref.getDownloadURL();
     } catch (e) {
       print('Error uploading udhar person image: $e');
@@ -360,8 +339,8 @@ class FirestoreService {
         'udhar_images/$uid/$fileName',
       );
 
-      final bytes = await imageFile.readAsBytes();
-      await ref.putData(bytes);
+      final bytes = await ImageCompressor.compressXFileToMax2Mb(imageFile);
+      await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
       return await ref.getDownloadURL();
     } catch (e) {
       print('Error uploading udhar receipt image: $e');
@@ -384,13 +363,15 @@ class FirestoreService {
   }
 
   Future<void> addFixedBill(String uid, FixedBill bill) async {
-    await fixedBillsRef(
-      uid,
-    ).add({...bill.toMap(), 'createdAt': FieldValue.serverTimestamp()});
+    await _awaitOfflineFirst(
+      fixedBillsRef(
+        uid,
+      ).add({...bill.toMap(), 'createdAt': FieldValue.serverTimestamp()}),
+    );
   }
 
   Future<void> deleteFixedBill(String uid, String id) async {
-    await fixedBillsRef(uid).doc(id).delete();
+    await _awaitOfflineFirst(fixedBillsRef(uid).doc(id).delete());
   }
 
   /// ---------------------------
@@ -440,98 +421,21 @@ class FirestoreService {
     required String createdBy,
   }) async {
     final doc = _rooms.doc();
+    final joinCode = await _generateUniqueRoomJoinCode();
     await doc.set({
       'name': name,
       'createdBy': createdBy,
       'members': [createdBy],
       'memberUids': [createdBy],
       'createdAt': FieldValue.serverTimestamp(),
+      'joinCode': joinCode,
+      // New rooms don't have legacy uncategorized expenses; skip old-room backfill banner
+      'autoCategorizedAt': FieldValue.serverTimestamp(),
     });
     return doc.id;
   }
 
-  Future<String?> uploadTripImage(XFile imageFile, String uid) async {
-    try {
-      final fileName = 'trip_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final ref = FirebaseStorage.instance.ref().child(
-        'trip_images/$uid/$fileName',
-      );
-      final bytes = await imageFile.readAsBytes();
-      await ref.putData(bytes);
-      return await ref.getDownloadURL();
-    } catch (e) {
-      debugPrint('Error uploading trip image: $e');
-      return null;
-    }
-  }
-
-  Future<String> createTripRoom({
-    required String uid,
-    required String name,
-    String? description,
-    XFile? imageFile,
-  }) async {
-    final doc = _rooms.doc();
-    final joinCode = await _generateUniqueTripJoinCode();
-    final photoUrl = imageFile != null
-        ? await uploadTripImage(imageFile, uid)
-        : null;
-
-    await doc.set({
-      'name': name,
-      'createdBy': uid,
-      'members': [uid],
-      'memberUids': [uid],
-      'createdAt': FieldValue.serverTimestamp(),
-      'joinCode': joinCode,
-      if (photoUrl != null) 'photoUrl': photoUrl,
-      'settings': {
-        'isTrip': true,
-        'tripJoinCode': joinCode,
-        if (description != null && description.trim().isNotEmpty)
-          'tripDescription': description.trim(),
-      },
-    });
-
-    await _rooms.doc(doc.id).collection('auditLog').add({
-      'action': 'trip_created',
-      'performedBy': uid,
-      'timestamp': FieldValue.serverTimestamp(),
-      'joinCode': joinCode,
-    });
-
-    return doc.id;
-  }
-
-  Future<String> getOrCreateTripJoinCode(String roomId) async {
-    final room = await getRoomById(roomId);
-    if (room == null) {
-      throw Exception('Trip not found');
-    }
-
-    final settings = room['settings'] as Map<String, dynamic>?;
-    final isTrip = (settings?['isTrip'] == true) || (room['isTrip'] == true);
-    if (!isTrip) {
-      throw Exception('This room is not a trip');
-    }
-
-    final existing =
-        ((room['joinCode'] ?? settings?['tripJoinCode']) as String?)
-            ?.trim()
-            .toUpperCase() ??
-        '';
-    final isValid = RegExp(r'^[A-Z0-9]{6}$').hasMatch(existing);
-    if (isValid) return existing;
-
-    final code = await _generateUniqueTripJoinCode();
-    await _rooms.doc(roomId).update({
-      'joinCode': code,
-      'settings.tripJoinCode': code,
-    });
-    return code;
-  }
-
-  Future<Map<String, dynamic>?> findTripByJoinCode(String joinCode) async {
+  Future<Map<String, dynamic>?> findRoomByJoinCode(String joinCode) async {
     final normalized = joinCode.trim().toUpperCase();
     if (normalized.isEmpty) return null;
 
@@ -544,35 +448,6 @@ class FirestoreService {
     final doc = snap.docs.first;
     final data = doc.data() as Map<String, dynamic>;
     return {...data, 'id': doc.id};
-  }
-
-  Future<void> joinTripByCode({
-    required String joinCode,
-    required String userId,
-  }) async {
-    final room = await findTripByJoinCode(joinCode);
-    if (room == null) {
-      throw Exception('Trip not found');
-    }
-
-    final roomId = room['id'] as String;
-    final settings = room['settings'] as Map<String, dynamic>?;
-    final isTrip = (settings?['isTrip'] == true) || (room['isTrip'] == true);
-    if (!isTrip) {
-      throw Exception('This code is not for a trip');
-    }
-
-    await _rooms.doc(roomId).update({
-      'members': FieldValue.arrayUnion([userId]),
-      'memberUids': FieldValue.arrayUnion([userId]),
-    });
-
-    await _rooms.doc(roomId).collection('auditLog').add({
-      'action': 'trip_joined',
-      'performedBy': userId,
-      'timestamp': FieldValue.serverTimestamp(),
-      'joinCode': joinCode.trim().toUpperCase(),
-    });
   }
 
   /// Add a member uid to a room.members array
@@ -669,7 +544,7 @@ class FirestoreService {
 
   /// Get a one-time snapshot of room as a Map (includes 'id') or null if missing.
   Future<Map<String, dynamic>?> getRoomById(String roomId) async {
-    final snap = await _rooms.doc(roomId).get();
+    final snap = await _getDocCacheFallback(_rooms.doc(roomId));
     if (!snap.exists) return null;
     final m = snap.data() as Map<String, dynamic>;
     return {...m, 'id': snap.id};
@@ -769,165 +644,9 @@ class FirestoreService {
     await _rooms.doc(roomId).update({'guests.$guestId': FieldValue.delete()});
 
     await _rooms.doc(roomId).collection('auditLog').add({
-      'action': 'trip_member_removed',
+      'action': 'guest_member_removed',
       'timestamp': FieldValue.serverTimestamp(),
       'memberId': guestId,
-    });
-  }
-
-  Stream<List<Map<String, dynamic>>> roomMediaStream(String roomId) {
-    return _rooms
-        .doc(roomId)
-        .collection('media')
-        .orderBy('createdAt', descending: true)
-        .snapshots()
-        .map(
-          (snap) => snap.docs.map((doc) {
-            final data = doc.data();
-            return {...data, 'id': doc.id};
-          }).toList(),
-        );
-  }
-
-  Future<void> uploadRoomMedia({
-    required String roomId,
-    required XFile file,
-    required String mediaType,
-    String? uploaderUid,
-  }) async {
-    final uid = uploaderUid ?? FirebaseAuth.instance.currentUser?.uid;
-    if (uid == null || uid.isEmpty) {
-      throw Exception('Please login first');
-    }
-
-    final ext = file.path.contains('.') ? file.path.split('.').last : '';
-    final normalizedExt = ext.toLowerCase();
-    final defaultExt = mediaType == 'video' ? 'mp4' : 'jpg';
-    final fileName =
-        '${DateTime.now().millisecondsSinceEpoch}_${Random().nextInt(100000)}.${normalizedExt.isEmpty ? defaultExt : normalizedExt}';
-    final storagePath = 'room_media/$roomId/$fileName';
-
-    final ref = FirebaseStorage.instance.ref().child(storagePath);
-    final bytes = await file.readAsBytes();
-
-    final contentType = mediaType == 'video'
-        ? 'video/${normalizedExt.isEmpty ? 'mp4' : normalizedExt}'
-        : 'image/${normalizedExt.isEmpty ? 'jpeg' : normalizedExt}';
-
-    await ref.putData(bytes, SettableMetadata(contentType: contentType));
-    final downloadUrl = await ref.getDownloadURL();
-    final uploaderName = await getUserDisplayName(uid) ?? 'Member';
-
-    await _rooms.doc(roomId).collection('media').add({
-      'roomId': roomId,
-      'type': mediaType,
-      'url': downloadUrl,
-      'fileName': fileName,
-      'storagePath': storagePath,
-      'uploadedBy': uid,
-      'uploaderName': uploaderName,
-      'createdAt': FieldValue.serverTimestamp(),
-    });
-
-    await _rooms.doc(roomId).collection('auditLog').add({
-      'action': 'trip_media_uploaded',
-      'performedBy': uid,
-      'timestamp': FieldValue.serverTimestamp(),
-      'mediaType': mediaType,
-      'fileName': fileName,
-    });
-  }
-
-  Future<void> deleteRoomMedia({
-    required String roomId,
-    required String mediaId,
-    required String requesterUid,
-  }) async {
-    final roomSnap = await _rooms.doc(roomId).get();
-    if (!roomSnap.exists) {
-      throw Exception('Room not found');
-    }
-    final roomData = roomSnap.data() as Map<String, dynamic>;
-    final createdBy = (roomData['createdBy'] ?? '').toString();
-    if (createdBy != requesterUid) {
-      throw Exception('Only room creator can delete media');
-    }
-
-    final mediaRef = _rooms.doc(roomId).collection('media').doc(mediaId);
-    final mediaSnap = await mediaRef.get();
-    if (!mediaSnap.exists) return;
-
-    final media = mediaSnap.data() as Map<String, dynamic>;
-    final storagePath = (media['storagePath'] ?? '').toString();
-    final url = (media['url'] ?? '').toString();
-
-    try {
-      if (storagePath.isNotEmpty) {
-        await FirebaseStorage.instance.ref().child(storagePath).delete();
-      } else if (url.isNotEmpty) {
-        await FirebaseStorage.instance.refFromURL(url).delete();
-      }
-    } catch (_) {
-      // File may already be missing; still delete metadata.
-    }
-
-    await mediaRef.delete();
-
-    await _rooms.doc(roomId).collection('auditLog').add({
-      'action': 'trip_media_deleted',
-      'performedBy': requesterUid,
-      'timestamp': FieldValue.serverTimestamp(),
-      'mediaId': mediaId,
-    });
-  }
-
-  Future<void> leaveTripRoomForUser({
-    required String roomId,
-    required String userId,
-  }) async {
-    final roomRef = _rooms.doc(roomId);
-    final roomSnap = await roomRef.get();
-    if (!roomSnap.exists) return;
-
-    final data = roomSnap.data() as Map<String, dynamic>;
-    final createdBy = (data['createdBy'] ?? '').toString();
-    final members = List<String>.from(data['members'] ?? []);
-    final memberUids = List<String>.from(data['memberUids'] ?? []);
-
-    final nextMembers = members.where((id) => id != userId).toList();
-    final nextMemberUids = memberUids.where((id) => id != userId).toList();
-
-    if (createdBy == userId) {
-      await roomRef.collection('auditLog').add({
-        'action': 'trip_deleted_by_creator_leave',
-        'performedBy': userId,
-        'timestamp': FieldValue.serverTimestamp(),
-      });
-      await roomRef.delete();
-      return;
-    }
-
-    if (nextMembers.isEmpty) {
-      await roomRef.collection('auditLog').add({
-        'action': 'trip_left',
-        'performedBy': userId,
-        'timestamp': FieldValue.serverTimestamp(),
-      });
-      // Delete only the root room document from client. Subcollection recursive
-      // cleanup requires elevated permissions/server context.
-      await roomRef.delete();
-      return;
-    }
-
-    await roomRef.collection('auditLog').add({
-      'action': 'trip_left',
-      'performedBy': userId,
-      'timestamp': FieldValue.serverTimestamp(),
-    });
-
-    await roomRef.update({
-      'members': nextMembers,
-      'memberUids': nextMemberUids,
     });
   }
 
@@ -951,16 +670,31 @@ class FirestoreService {
   }
 
   /// Stream list of expenses for a room. Each expense map includes 'id'.
-  Stream<List<Map<String, dynamic>>> expensesForRoom(String roomId) {
-    return expensesRef(roomId)
-        .orderBy('createdAt', descending: true)
-        .snapshots()
-        .map(
+  /// Pass [limit] to paginate recent expenses and reduce Firestore reads.
+  Stream<List<Map<String, dynamic>>> expensesForRoom(
+    String roomId, {
+    int? limit,
+  }) {
+    Query query = expensesRef(roomId).orderBy('createdAt', descending: true);
+    if (limit != null) {
+      query = query.limit(limit);
+    }
+    return query.snapshots().map(
           (snap) => snap.docs.map((d) {
             final m = d.data() as Map<String, dynamic>;
             return {...m, 'id': d.id};
           }).toList(),
         );
+  }
+
+  /// Fetch total expenses sum for a room using Firestore aggregation (1 index read).
+  Future<double?> getRoomExpensesTotal(String roomId) async {
+    try {
+      final agg = await expensesRef(roomId).aggregate(sum('amount')).get();
+      return agg.getSum('amount') ?? 0.0;
+    } catch (_) {
+      return null;
+    }
   }
 
   /// Add expense document to room's expenses subcollection.
@@ -986,6 +720,7 @@ class FirestoreService {
       'description': description,
       'amount': amount,
       'paidBy': paidBy,
+      if (currentUserId != null) 'createdBy': currentUserId,
       if (payers != null && payers.isNotEmpty) 'payers': payers,
       'category': category,
       'splitAmong': splitAmong,
@@ -997,11 +732,12 @@ class FirestoreService {
           ? Timestamp.fromDate(createdAt)
           : FieldValue.serverTimestamp(),
     };
-    await doc.set(payload);
+    await _awaitOfflineFirst(doc.set(payload));
+    unawaited(SoundEffectService.instance.playExpenseAdded());
 
     // Create notifications for all room members (except the creator)
     if (currentUserId != null) {
-      final roomDoc = await _rooms.doc(roomId).get();
+      final roomDoc = await _getDocCacheFallback(_rooms.doc(roomId));
       if (roomDoc.exists) {
         final roomData = roomDoc.data() as Map<String, dynamic>;
         final members = List<String>.from(roomData['members'] ?? []);
@@ -1010,37 +746,39 @@ class FirestoreService {
 
         for (final memberId in members) {
           if (memberId != currentUserId) {
-            await createNotification(
-              roomId: roomId,
-              userId: memberId,
-              type: NotificationType.expenseAdded,
-              title: 'New Expense',
-              message:
-                  '$actorName added "$description" - ₹${amount.toStringAsFixed(2)}',
-              actorId: currentUserId,
-              actorName: actorName,
-              relatedId: doc.id,
+            unawaited(
+              createNotification(
+                roomId: roomId,
+                userId: memberId,
+                type: NotificationType.expenseAdded,
+                title: 'New Expense',
+                message:
+                    '$actorName added "$description" - ₹${amount.toStringAsFixed(2)}',
+                actorId: currentUserId,
+                actorName: actorName,
+                relatedId: doc.id,
+              ).catchError((_) {}),
             );
           }
         }
       }
 
       // Add Audit Log
-      try {
-        await _rooms.doc(roomId).collection('auditLog').add({
+      final paidByName = await _resolveAuditPayerName(paidBy);
+      unawaited(
+        _rooms.doc(roomId).collection('auditLog').add({
           'action': 'created',
           'performedBy': currentUserId,
           'timestamp': FieldValue.serverTimestamp(),
+          'clientTimestamp': Timestamp.now(),
           'expenseDescription': description,
           'changes': {
             'amount': amount.toStringAsFixed(2),
-            'paid by': paidBy,
+            'paid by': paidByName,
             'category': category,
           },
-        });
-      } catch (_) {
-        // Ignore audit failure
-      }
+        }).then<void>((_) {}).catchError((_) {}),
+      );
     }
 
     return doc.id;
@@ -1075,11 +813,12 @@ class FirestoreService {
     updates['updatedAt'] = FieldValue.serverTimestamp();
 
     if (updates.isNotEmpty) {
-      await expensesRef(roomId).doc(expenseId).update(updates);
+      await _awaitOfflineFirst(expensesRef(roomId).doc(expenseId).update(updates));
+      unawaited(SoundEffectService.instance.playExpenseUpdated());
 
       // Create notifications for all room members (except the updater)
       if (currentUserId != null) {
-        final roomDoc = await _rooms.doc(roomId).get();
+        final roomDoc = await _getDocCacheFallback(_rooms.doc(roomId));
         if (roomDoc.exists) {
           final roomData = roomDoc.data() as Map<String, dynamic>;
           final members = List<String>.from(roomData['members'] ?? []);
@@ -1090,40 +829,43 @@ class FirestoreService {
 
           for (final memberId in members) {
             if (memberId != currentUserId) {
-              await createNotification(
-                roomId: roomId,
-                userId: memberId,
-                type: NotificationType.expenseEdited,
-                title: 'Expense Updated',
-                message: '$actorName updated "$expenseDescription"',
-                actorId: currentUserId,
-                actorName: actorName,
-                relatedId: expenseId,
+              unawaited(
+                createNotification(
+                  roomId: roomId,
+                  userId: memberId,
+                  type: NotificationType.expenseEdited,
+                  title: 'Expense Updated',
+                  message: '$actorName updated "$expenseDescription"',
+                  actorId: currentUserId,
+                  actorName: actorName,
+                  relatedId: expenseId,
+                ).catchError((_) {}),
               );
             }
           }
         }
 
         // Add Audit Log
-        try {
-          final changesForLog = <String, String>{};
-          if (amount != null) {
-            changesForLog['amount'] = amount.toStringAsFixed(2);
-          }
-          if (paidBy != null) changesForLog['paid by'] = paidBy;
-          if (category != null) changesForLog['category'] = category;
-          if (description != null) changesForLog['description'] = description;
+        final changesForLog = <String, String>{};
+        if (amount != null) {
+          changesForLog['amount'] = amount.toStringAsFixed(2);
+        }
+        if (paidBy != null) {
+          changesForLog['paid by'] = await _resolveAuditPayerName(paidBy);
+        }
+        if (category != null) changesForLog['category'] = category;
+        if (description != null) changesForLog['description'] = description;
 
-          await _rooms.doc(roomId).collection('auditLog').add({
+        unawaited(
+          _rooms.doc(roomId).collection('auditLog').add({
             'action': 'updated',
             'performedBy': currentUserId,
             'timestamp': FieldValue.serverTimestamp(),
+            'clientTimestamp': Timestamp.now(),
             'expenseDescription': description ?? 'Expense',
             'changes': changesForLog,
-          });
-        } catch (_) {
-          // Ignore audit failure
-        }
+          }).then<void>((_) {}).catchError((_) {}),
+        );
       }
     }
   }
@@ -1139,7 +881,7 @@ class FirestoreService {
     String? paidByUid;
     String? createdOnFormatted;
     try {
-      final snap = await expRef.get();
+      final snap = await _getDocCacheFallback(expRef);
       if (snap.exists) {
         final data = snap.data() as Map<String, dynamic>;
         description = data['description'] as String?;
@@ -1165,11 +907,12 @@ class FirestoreService {
     } catch (_) {}
 
     // Delete the expense
-    await expRef.delete();
+    await _awaitOfflineFirst(expRef.delete());
+    unawaited(SoundEffectService.instance.playExpenseDeleted());
 
     // Create notifications for all room members (except the deleter)
     if (currentUserId != null && description != null) {
-      final roomDoc = await _rooms.doc(roomId).get();
+      final roomDoc = await _getDocCacheFallback(_rooms.doc(roomId));
       if (roomDoc.exists) {
         final roomData = roomDoc.data() as Map<String, dynamic>;
         final members = List<String>.from(roomData['members'] ?? []);
@@ -1178,15 +921,17 @@ class FirestoreService {
 
         for (final memberId in members) {
           if (memberId != currentUserId) {
-            await createNotification(
-              roomId: roomId,
-              userId: memberId,
-              type: NotificationType.expenseDeleted,
-              title: 'Expense Deleted',
-              message: '$actorName deleted "$description"',
-              actorId: currentUserId,
-              actorName: actorName,
-              relatedId: expenseId,
+            unawaited(
+              createNotification(
+                roomId: roomId,
+                userId: memberId,
+                type: NotificationType.expenseDeleted,
+                title: 'Expense Deleted',
+                message: '$actorName deleted "$description"',
+                actorId: currentUserId,
+                actorName: actorName,
+                relatedId: expenseId,
+              ).catchError((_) {}),
             );
           }
         }
@@ -1197,43 +942,51 @@ class FirestoreService {
     try {
       final uid = FirebaseAuth.instance.currentUser?.uid ?? '';
 
-      // Resolve a nice display for paidBy if possible
-      String? paidByDisplay;
-      if (paidByUid != null && paidByUid.isNotEmpty) {
-        try {
-          final userSnap = await _users.doc(paidByUid).get();
-          if (userSnap.exists) {
-            final u = userSnap.data() as Map<String, dynamic>;
-            paidByDisplay = (u['displayName'] ?? u['name']) as String?;
-            paidByDisplay ??= (u['email'] is String)
-                ? (u['email'] as String).split('@')[0]
-                : null;
-          }
-        } catch (_) {}
-      }
+      // Resolve a nice display for paidBy if possible (offline-safe)
+      final paidByDisplay = (paidByUid != null && paidByUid.isNotEmpty)
+          ? await _resolveAuditPayerName(paidByUid)
+          : null;
 
       final changes = <String, String>{};
       if (amount != null) {
         changes['amount'] = amount.toStringAsFixed(2);
       }
-      if (paidByUid != null) {
-        changes['paid by'] = paidByDisplay ?? paidByUid;
+      if (paidByDisplay != null) {
+        changes['paid by'] = paidByDisplay;
       }
       if (createdOnFormatted != null) {
         changes['created on'] = createdOnFormatted;
       }
 
-      await _rooms.doc(roomId).collection('auditLog').add({
-        'action': 'deleted',
-        'performedBy': uid,
-        'timestamp': FieldValue.serverTimestamp(),
-        'expenseDescription': description,
-        if (changes.isNotEmpty) 'changes': changes,
-        // No changes map on delete
-      });
+      unawaited(
+        _rooms.doc(roomId).collection('auditLog').add({
+          'action': 'deleted',
+          'performedBy': uid,
+          'timestamp': FieldValue.serverTimestamp(),
+          'clientTimestamp': Timestamp.now(),
+          'expenseDescription': description,
+          if (changes.isNotEmpty) 'changes': changes,
+        }).then<void>((_) {}).catchError((_) {}),
+      );
     } catch (_) {
       // Ignore audit failures so delete still succeeds
     }
+  }
+
+  Future<String> _resolveAuditPayerName(String paidByUid) async {
+    if (paidByUid.isEmpty) return 'Unknown';
+    try {
+      final userSnap = await _getDocCacheFallback(_users.doc(paidByUid));
+      if (userSnap.exists) {
+        final u = userSnap.data() as Map<String, dynamic>;
+        final name = (u['displayName'] ?? u['name']) as String?;
+        if (name != null && name.trim().isNotEmpty) return name.trim();
+        if (u['email'] is String && (u['email'] as String).isNotEmpty) {
+          return (u['email'] as String).split('@')[0];
+        }
+      }
+    } catch (_) {}
+    return paidByUid;
   }
 
   /// Get one expense (one-time)
@@ -1247,12 +1000,29 @@ class FirestoreService {
     return {...m, 'id': snap.id};
   }
 
-  /// Stream expenses as Expense objects
-  Stream<List<Expense>> getExpensesStream(String roomId) {
-    return expensesRef(roomId)
+  /// Stream expenses as Expense objects (cache-first, then live Firestore)
+  Stream<List<Expense>> getExpensesStream(String roomId) async* {
+    final cached = _cache.getRoomListSync('expenses', roomId);
+    if (cached != null && cached.isNotEmpty) {
+      yield cached
+          .map((m) => Expense.fromMap(m, (m['id'] ?? '') as String))
+          .toList();
+    }
+
+    yield* expensesRef(roomId)
         .orderBy('createdAt', descending: true)
         .snapshots()
-        .map((snap) => snap.docs.map((doc) => Expense.fromDoc(doc)).toList());
+        .map((snap) {
+          if (!snap.metadata.isFromCache || cached == null) {
+            final rawList = snap.docs
+                .map(
+                  (doc) => {...doc.data() as Map<String, dynamic>, 'id': doc.id},
+                )
+                .toList();
+            unawaited(_cache.saveRoomList('expenses', roomId, rawList));
+          }
+          return snap.docs.map((doc) => Expense.fromDoc(doc)).toList();
+        });
   }
 
   /// Get expenses as Stream of `List<Expense>` (alias for better clarity)
@@ -1337,10 +1107,14 @@ class FirestoreService {
       );
 
       if (receiptFile is XFile) {
-        final bytes = await receiptFile.readAsBytes();
-        await ref.putData(bytes);
+        final bytes = await ImageCompressor.compressXFileToMax2Mb(receiptFile);
+        await ref.putData(bytes, SettableMetadata(contentType: 'image/jpeg'));
       } else if (receiptFile is Uint8List) {
-        await ref.putData(receiptFile);
+        final bytes = await ImageCompressor.compressBytesToMax2Mb(receiptFile);
+        await ref.putData(
+          bytes,
+          SettableMetadata(contentType: 'image/jpeg'),
+        );
       } else {
         throw Exception('Unsupported file type: ${receiptFile.runtimeType}');
       }
@@ -1362,13 +1136,19 @@ class FirestoreService {
       return _profileCache[uid];
     }
 
-    final snap = await _users.doc(uid).get();
-    if (!snap.exists) return null;
-    final m = snap.data() as Map<String, dynamic>;
-    final data = {...m, 'id': snap.id};
+    try {
+      final snap = await _getDocCacheFallback(_users.doc(uid));
+      if (!snap.exists) return null;
+      final m = snap.data() as Map<String, dynamic>;
+      final data = {...m, 'id': snap.id};
 
-    _profileCache[uid] = data; // Store in cache
-    return data;
+      _profileCache[uid] = data; // Store in cache
+      unawaited(_cache.saveMemberProfiles(_profileCache));
+      return data;
+    } catch (e) {
+      debugPrint('⚠️ Offline/cache miss for user profile $uid: $e');
+      return null;
+    }
   }
 
   /// Stream user profile changes (map with 'id')
@@ -1382,12 +1162,12 @@ class FirestoreService {
 
   /// Update (merge) user profile fields
   Future<void> updateUserProfile(String uid, Map<String, dynamic> data) async {
-    await _users.doc(uid).set(data, SetOptions(merge: true));
+    await _awaitOfflineFirst(_users.doc(uid).set(data, SetOptions(merge: true)));
   }
 
   /// Update just the room order for a user
   Future<void> updateUserRoomOrder(String uid, List<String> order) async {
-    await _users.doc(uid).update({'roomOrder': order});
+    await _awaitOfflineFirst(_users.doc(uid).update({'roomOrder': order}));
   }
 
   /// ---------------------------
@@ -1447,23 +1227,40 @@ class FirestoreService {
 
   /// Get total count of tasks across all rooms the user is a member of
   Future<int> getTotalTasksCount(String uid) async {
-    int totalTasks = 0;
+    if (uid.isEmpty) return 0;
 
-    // Get all rooms where user is a member
-    final roomsSnapshot = await _rooms
-        .where('members', arrayContains: uid)
-        .get();
-
-    // Count tasks in each room
-    for (var roomDoc in roomsSnapshot.docs) {
-      final tasksSnapshot = await _rooms
-          .doc(roomDoc.id)
-          .collection('tasks')
-          .get();
-      totalTasks += tasksSnapshot.docs.length;
+    final roomsQuery = _rooms.where('members', arrayContains: uid);
+    QuerySnapshot roomsSnapshot;
+    try {
+      roomsSnapshot = await roomsQuery.get().timeout(
+        const Duration(seconds: 2),
+      );
+    } catch (_) {
+      roomsSnapshot = await roomsQuery.get(
+        const GetOptions(source: Source.cache),
+      );
     }
 
-    return totalTasks;
+    if (roomsSnapshot.docs.isEmpty) return 0;
+
+    final counts = await Future.wait(
+      roomsSnapshot.docs.map((roomDoc) async {
+        final tasksQuery = _rooms.doc(roomDoc.id).collection('tasks');
+        try {
+          final snap = await tasksQuery.get().timeout(
+            const Duration(seconds: 2),
+          );
+          return snap.docs.length;
+        } catch (_) {
+          final cached = await tasksQuery.get(
+            const GetOptions(source: Source.cache),
+          );
+          return cached.docs.length;
+        }
+      }),
+    );
+
+    return counts.fold<int>(0, (total, c) => total + c);
   }
 
   /// Get users data for multiple UIDs
@@ -1504,7 +1301,9 @@ class FirestoreService {
               'action': data['action'] ?? 'unknown',
               'performedBy': data['performedBy'] ?? '',
               'timestamp':
-                  (data['timestamp'] as Timestamp?)?.toDate() ?? DateTime.now(),
+                  (data['timestamp'] as Timestamp?)?.toDate() ??
+                  (data['clientTimestamp'] as Timestamp?)?.toDate() ??
+                  DateTime.now(),
               'expenseDescription': data['expenseDescription'],
               'changes': data['changes'] as Map<String, dynamic>?,
             };
@@ -1527,74 +1326,83 @@ class FirestoreService {
     required String receiverId,
     required double amount,
     String? note,
+    String? proofUrl,
     required String createdBy,
   }) async {
-    await paymentsRef(roomId).add({
-      'roomId': roomId,
-      'payerId': payerId,
-      'receiverId': receiverId,
-      'amount': amount,
-      'note': note,
-      'createdAt': FieldValue.serverTimestamp(),
-      'createdBy': createdBy,
-    });
+    await _awaitOfflineFirst(
+      paymentsRef(roomId).add({
+        'roomId': roomId,
+        'payerId': payerId,
+        'receiverId': receiverId,
+        'amount': amount,
+        'note': note,
+        if (proofUrl != null && proofUrl.isNotEmpty) 'proofUrl': proofUrl,
+        'createdAt': FieldValue.serverTimestamp(),
+        'createdBy': createdBy,
+      }),
+    );
 
-    // Add Audit Log
-    try {
-      final payerProfile = await getUserProfile(payerId);
-      final receiverProfile = await getUserProfile(receiverId);
-      final payerName = payerProfile?['displayName'] ?? 'Unknown';
-      final receiverName = receiverProfile?['displayName'] ?? 'Unknown';
+    // Add Audit Log & Notify all room members (except creator)
+    unawaited(() async {
+      try {
+        final payerName = await _resolveAuditPayerName(payerId);
+        final receiverName = await _resolveAuditPayerName(receiverId);
+        final actorName = createdBy == payerId
+            ? payerName
+            : (createdBy == receiverId
+                  ? receiverName
+                  : await _resolveAuditPayerName(createdBy));
 
-      await _rooms.doc(roomId).collection('auditLog').add({
-        'action':
-            'created', // Using generic 'created' or 'payment' if supported
-        'performedBy': createdBy,
-        'timestamp': FieldValue.serverTimestamp(),
-        'expenseDescription': 'Payment: $payerName → $receiverName',
-        'changes': {'amount': '$amount'},
-      });
-    } catch (_) {
-      // Ignore audit failure
-    }
-
-    // Send Notification
-    try {
-      // If Payer added it, notify Receiver
-      if (createdBy == payerId) {
-        final payerProfile = await getUserProfile(payerId);
-        final payerName = payerProfile?['displayName'] ?? 'Member';
-        await createNotification(
-          roomId: roomId,
-          userId: receiverId,
-          type: NotificationType.paymentRecorded,
-          title: 'Payment Received',
-          message: '$payerName recorded a payment of $amount to you.',
-          actorId: payerId,
-          actorName: payerName,
+        await _awaitOfflineFirst(
+          _rooms.doc(roomId).collection('auditLog').add({
+            'action': 'created',
+            'performedBy': createdBy,
+            'timestamp': FieldValue.serverTimestamp(),
+            'clientTimestamp': Timestamp.now(),
+            'expenseDescription': 'Payment: $payerName → $receiverName',
+            'changes': {'amount': amount.toStringAsFixed(2)},
+          }),
         );
+
+        final roomDoc = await _getDocCacheFallback(_rooms.doc(roomId));
+        if (roomDoc.exists) {
+          final roomData = roomDoc.data() as Map<String, dynamic>;
+          final members = List<String>.from(roomData['members'] ?? []);
+          final amtStr = amount.toStringAsFixed(2);
+
+          for (final memberId in members) {
+            if (memberId == createdBy) continue;
+
+            final String title;
+            final String message;
+            if (memberId == receiverId) {
+              title = 'Payment Received';
+              message = '$payerName recorded a payment of ₹$amtStr to you.';
+            } else if (memberId == payerId) {
+              title = 'Payment Recorded';
+              message = '$receiverName recorded a payment of ₹$amtStr from you.';
+            } else {
+              title = 'Payment Recorded';
+              message = '$payerName paid ₹$amtStr to $receiverName.';
+            }
+
+            unawaited(
+              createNotification(
+                roomId: roomId,
+                userId: memberId,
+                type: NotificationType.paymentRecorded,
+                title: title,
+                message: message,
+                actorId: createdBy,
+                actorName: actorName,
+              ).catchError((_) {}),
+            );
+          }
+        }
+      } catch (e) {
+        print('Failed to send payment notification/audit: $e');
       }
-      // If Receiver added it, notify Payer
-      else if (createdBy == receiverId) {
-        final receiverProfile = await getUserProfile(receiverId);
-        final receiverName = receiverProfile?['displayName'] ?? 'Member';
-        await createNotification(
-          roomId: roomId,
-          userId: payerId,
-          type: NotificationType.paymentRecorded,
-          title: 'Payment Recorded',
-          message: '$receiverName recorded a payment of $amount from you.',
-          actorId: receiverId,
-          actorName: receiverName,
-        );
-      }
-      // If someone else added it, notify both (optional, but good practice)
-      else {
-        // ... logic for 3rd party adding payment if needed
-      }
-    } catch (e) {
-      print('Failed to send payment notification: $e');
-    }
+    }());
   }
 
   /// Stream all payments for a room
@@ -1616,19 +1424,17 @@ class FirestoreService {
     String paymentId,
     String deletedBy,
   ) async {
-    await paymentsRef(roomId).doc(paymentId).delete();
+    await _awaitOfflineFirst(paymentsRef(roomId).doc(paymentId).delete());
 
     // Add Audit Log
-    try {
-      await _rooms.doc(roomId).collection('auditLog').add({
+    unawaited(
+      _rooms.doc(roomId).collection('auditLog').add({
         'action': 'deleted',
         'performedBy': deletedBy,
         'timestamp': FieldValue.serverTimestamp(),
         'expenseDescription': 'Payment deleted',
-      });
-    } catch (_) {
-      // Ignore audit failure
-    }
+      }).then<void>((_) {}).catchError((_) {}),
+    );
   }
 
   /// ---------------------------
@@ -1820,28 +1626,28 @@ class FirestoreService {
     final currentUserId = FirebaseAuth.instance.currentUser?.uid;
     if (currentUserId == null) return;
 
-    return _db.runTransaction((transaction) async {
-      final taskInstanceRef = _rooms
-          .doc(roomId)
-          .collection('taskInstances')
-          .doc(taskInstanceId);
-      final taskInstanceDoc = await transaction.get(taskInstanceRef);
+    final taskInstanceRef = _rooms
+        .doc(roomId)
+        .collection('taskInstances')
+        .doc(taskInstanceId);
+    final taskInstanceDoc = await _getDocCacheFallback(taskInstanceRef);
 
-      if (!taskInstanceDoc.exists) return;
+    if (!taskInstanceDoc.exists) return;
 
-      final taskData = taskInstanceDoc.data() as Map<String, dynamic>;
-      final currentStatus = taskData['isCompleted'] == true;
+    final taskData = taskInstanceDoc.data() as Map<String, dynamic>;
+    final currentStatus = taskData['isCompleted'] == true;
 
-      // If status hasn't changed, do nothing
-      if (currentStatus == isCompleted) return;
+    // If status hasn't changed, do nothing
+    if (currentStatus == isCompleted) return;
 
-      // Update Task Instance
-      transaction.update(taskInstanceRef, {
+    // Direct update works offline (unlike runTransaction) and syncs when online.
+    await _awaitOfflineFirst(
+      taskInstanceRef.update({
         'isCompleted': isCompleted,
         'completedAt': isCompleted ? FieldValue.serverTimestamp() : null,
         'completedBy': isCompleted ? currentUserId : FieldValue.delete(),
-      });
-    });
+      }),
+    );
   }
 
   /// Get room members with their profiles
@@ -2714,7 +2520,11 @@ class FirestoreService {
     print(
       '📝 Creating notification: $title for user: $userId in room: $roomId',
     );
-    await _notificationsRef().add(notification.toMap());
+    final notifData = notification.toMap();
+    notifData['expiresAt'] = Timestamp.fromDate(
+      DateTime.now().add(const Duration(days: 60)),
+    );
+    await _notificationsRef().add(notifData);
     print('✅ Notification created successfully in Firestore');
   }
 
@@ -2758,6 +2568,42 @@ class FirestoreService {
         .where('isRead', isEqualTo: false)
         .snapshots()
         .map((snapshot) => snapshot.docs.length);
+  }
+
+  /// Stream all notifications for a user across all rooms
+  Stream<List<RoomNotification>> getUserNotificationsStream(String userId) {
+    return _notificationsRef()
+        .where('userId', isEqualTo: userId)
+        .snapshots()
+        .map((snapshot) {
+          final notifications = snapshot.docs
+              .map((doc) => RoomNotification.fromFirestore(doc))
+              .toList();
+          notifications.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+          return notifications.take(50).toList();
+        });
+  }
+
+  /// Get total unread notification count for a user across all rooms
+  Stream<int> getUserUnreadNotificationCount(String userId) {
+    return _notificationsRef()
+        .where('userId', isEqualTo: userId)
+        .where('isRead', isEqualTo: false)
+        .snapshots()
+        .map((snapshot) => snapshot.docs.length);
+  }
+
+  /// Mark all notifications as read for a user
+  Future<void> markAllUserNotificationsAsRead(String userId) async {
+    final snapshot = await _notificationsRef()
+        .where('userId', isEqualTo: userId)
+        .where('isRead', isEqualTo: false)
+        .get();
+    final batch = _db.batch();
+    for (final doc in snapshot.docs) {
+      batch.update(doc.reference, {'isRead': true});
+    }
+    await batch.commit();
   }
 
   /// Mark a notification as read

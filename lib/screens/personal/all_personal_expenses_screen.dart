@@ -1,5 +1,5 @@
 import 'package:flutter/material.dart';
-import '../../Models/personal_expense.dart';
+import '../../models/personal_expense.dart';
 import '../../services/firestore_service.dart';
 import 'package:provider/provider.dart';
 import '../../providers/auth_provider.dart'; // <--- NEW IMPORT

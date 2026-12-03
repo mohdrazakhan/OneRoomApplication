@@ -5,7 +5,7 @@ import 'package:provider/provider.dart';
 import 'package:intl/intl.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
-import '../../Models/personal_expense.dart';
+import '../../models/personal_expense.dart';
 import '../../services/export_service.dart';
 import 'all_personal_expenses_screen.dart';
 import 'add_personal_expense_sheet.dart';
@@ -307,7 +307,7 @@ class _PersonalExpensesListScreenState extends State<PersonalExpensesListScreen>
       case 0:
         return 'Add Expense';
       case 1:
-        return 'Add Udhar';
+        return 'Add Udhaar';
       case 2:
         return 'Add Bill';
       default:
@@ -433,7 +433,7 @@ class _PersonalExpensesListScreenState extends State<PersonalExpensesListScreen>
                     padding: const EdgeInsets.all(3),
                     tabs: const [
                       Tab(text: 'Expenses'),
-                      Tab(text: 'Udhar'),
+                      Tab(text: 'Udhaar'),
                       Tab(text: 'Fixed Bills'),
                     ],
                   ),
@@ -486,6 +486,7 @@ class _PersonalExpensesListScreenState extends State<PersonalExpensesListScreen>
                                 height: 245,
                                 child: PageView(
                                   controller: _cardPageController,
+                                  clipBehavior: Clip.none,
                                   physics: const BouncingScrollPhysics(),
                                   children: [
                                     // PAGE 1 — Budget Dashboard ─────────────
@@ -756,6 +757,7 @@ class _PersonalExpensesListScreenState extends State<PersonalExpensesListScreen>
     return Padding(
       padding: const EdgeInsets.only(bottom: 4),
       child: Container(
+        clipBehavior: Clip.antiAlias,
         decoration: BoxDecoration(
           gradient: LinearGradient(
             begin: Alignment.topLeft,
@@ -765,9 +767,9 @@ class _PersonalExpensesListScreenState extends State<PersonalExpensesListScreen>
           borderRadius: BorderRadius.circular(24),
           boxShadow: [
             BoxShadow(
-              color: cs.primary.withValues(alpha: 0.35),
-              blurRadius: 20,
-              offset: const Offset(0, 10),
+              color: cs.primary.withValues(alpha: 0.28),
+              blurRadius: 16,
+              offset: const Offset(0, 8),
             ),
           ],
         ),

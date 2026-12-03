@@ -1,4 +1,4 @@
-// lib/Models/chat_message.dart
+// lib/models/chat_message.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 enum ChatMessageType {

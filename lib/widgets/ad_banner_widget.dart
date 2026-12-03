@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -15,7 +16,9 @@ class _AdBannerWidgetState extends State<AdBannerWidget> {
   bool _isLoaded = false;
 
   final String _adUnitId = Platform.isAndroid
-      ? 'ca-app-pub-1174538697381859/5744335517' // Android real ad unit (bottom_ads)
+      ? (kDebugMode
+            ? 'ca-app-pub-3940256099942544/6300978111' // Android test ad unit in debug
+            : 'ca-app-pub-1174538697381859/5744335517') // Android real ad unit (bottom_ads)
       : 'ca-app-pub-3940256099942544/2934735716'; // iOS test ad unit
 
   @override
@@ -25,23 +28,34 @@ class _AdBannerWidgetState extends State<AdBannerWidget> {
   }
 
   void _loadAd() {
-    _bannerAd = BannerAd(
+    final ad = BannerAd(
       adUnitId: _adUnitId,
       request: const AdRequest(),
       size: AdSize.banner,
       listener: BannerAdListener(
-        onAdLoaded: (ad) {
-          debugPrint('$ad loaded.');
+        onAdLoaded: (loadedAd) {
+          if (!mounted) {
+            loadedAd.dispose();
+            return;
+          }
           setState(() {
             _isLoaded = true;
           });
         },
-        onAdFailedToLoad: (ad, err) {
+        onAdFailedToLoad: (failedAd, err) {
           debugPrint('BannerAd failed to load: $err');
-          ad.dispose();
+          failedAd.dispose();
         },
       ),
-    )..load();
+    );
+    _bannerAd = ad;
+    ad.load().catchError((e) {
+      debugPrint('BannerAd load error: $e');
+      ad.dispose();
+      if (mounted && _bannerAd == ad) {
+        _bannerAd = null;
+      }
+    });
   }
 
   @override
@@ -73,12 +87,18 @@ class AdCardWidget extends StatefulWidget {
   State<AdCardWidget> createState() => _AdCardWidgetState();
 }
 
-class _AdCardWidgetState extends State<AdCardWidget> {
+class _AdCardWidgetState extends State<AdCardWidget>
+    with AutomaticKeepAliveClientMixin {
   BannerAd? _cardAd;
   bool _isLoaded = false;
 
+  @override
+  bool get wantKeepAlive => true;
+
   final String _adUnitId = Platform.isAndroid
-      ? 'ca-app-pub-1174538697381859/5744335517' // Android real ad unit (bottom_ads)
+      ? (kDebugMode
+            ? 'ca-app-pub-3940256099942544/6300978111' // Android test ad unit in debug
+            : 'ca-app-pub-1174538697381859/5744335517') // Android real ad unit (bottom_ads)
       : 'ca-app-pub-3940256099942544/2934735716'; // iOS test ad unit
 
   @override
@@ -88,24 +108,35 @@ class _AdCardWidgetState extends State<AdCardWidget> {
   }
 
   void _loadAd() {
-    _cardAd = BannerAd(
+    final ad = BannerAd(
       adUnitId: _adUnitId,
       request: const AdRequest(),
       // Standard banner is the shortest and matches the sleek look requested
-      size: AdSize.banner,  
+      size: AdSize.banner,
       listener: BannerAdListener(
-        onAdLoaded: (ad) {
-          debugPrint('$ad loaded.');
+        onAdLoaded: (loadedAd) {
+          if (!mounted) {
+            loadedAd.dispose();
+            return;
+          }
           setState(() {
             _isLoaded = true;
           });
         },
-        onAdFailedToLoad: (ad, err) {
+        onAdFailedToLoad: (failedAd, err) {
           debugPrint('AdCardWidget failed to load: $err');
-          ad.dispose();
+          failedAd.dispose();
         },
       ),
-    )..load();
+    );
+    _cardAd = ad;
+    ad.load().catchError((e) {
+      debugPrint('AdCardWidget load error: $e');
+      ad.dispose();
+      if (mounted && _cardAd == ad) {
+        _cardAd = null;
+      }
+    });
   }
 
   @override
@@ -116,6 +147,7 @@ class _AdCardWidgetState extends State<AdCardWidget> {
 
   @override
   Widget build(BuildContext context) {
+    super.build(context);
     if (!_isLoaded) {
       return const SizedBox.shrink();
     }

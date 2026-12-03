@@ -31,14 +31,20 @@ class _SupportScreenState extends State<SupportScreen> {
               _buildContactTile(
                 icon: Icons.phone_outlined,
                 title: 'Phone Support',
-                subtitle: '+91 8279677833',
-                onTap: () => _launchUrl('tel:+918279677833'),
+                subtitle: '+91 7906944241',
+                onTap: () => _launchUrl('tel:+917906944241'),
               ),
               _buildContactTile(
                 icon: Icons.email_outlined,
                 title: 'Email Support',
                 subtitle: 'care.oneroom@gmail.com',
                 onTap: () => _launchUrl('mailto:care.oneroom@gmail.com'),
+              ),
+              _buildContactTile(
+                icon: Icons.alternate_email_rounded,
+                title: 'Official Email Support',
+                subtitle: 'support@oneroom.living',
+                onTap: () => _launchUrl('mailto:support@oneroom.living'),
               ),
               _buildContactTile(
                 icon: Icons.chat_bubble_outline_rounded,
@@ -242,7 +248,6 @@ class _SupportScreenState extends State<SupportScreen> {
   }) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
@@ -252,35 +257,40 @@ class _SupportScreenState extends State<SupportScreen> {
           ),
         ],
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(8),
-                  decoration: BoxDecoration(
-                    color: color.withValues(alpha: 0.1),
-                    borderRadius: BorderRadius.circular(8),
+      child: Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: color.withValues(alpha: 0.1),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Icon(icon, color: color, size: 24),
                   ),
-                  child: Icon(icon, color: color, size: 24),
-                ),
-                const SizedBox(width: 12),
-                Text(
-                  title,
-                  style: const TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
+                  const SizedBox(width: 12),
+                  Text(
+                    title,
+                    style: const TextStyle(
+                      fontSize: 18,
+                      fontWeight: FontWeight.bold,
+                    ),
                   ),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          const Divider(height: 1),
-          ...children,
-        ],
+            const Divider(height: 1),
+            ...children,
+          ],
+        ),
       ),
     );
   }

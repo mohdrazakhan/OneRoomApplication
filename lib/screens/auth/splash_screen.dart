@@ -12,8 +12,8 @@ class _SplashScreenState extends State<SplashScreen> {
   @override
   void initState() {
     super.initState();
-    // After short delay, move to AuthWrapper
-    Future.delayed(const Duration(seconds: 2), () {
+    // Minimal delay so navigation happens almost immediately
+    Future.delayed(const Duration(milliseconds: 300), () {
       if (!mounted) return;
       Navigator.pushReplacement(
         context,

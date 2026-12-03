@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/tasks_provider.dart';
-import '../../Models/task_category.dart';
+import '../../models/task_category.dart';
 import 'create_category_sheet.dart';
 import 'category_tasks_screen.dart';
 import '../../services/subscription_service.dart';

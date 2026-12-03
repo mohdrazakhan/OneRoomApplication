@@ -1,14 +1,19 @@
 // ignore_for_file: avoid_print
 // lib/widgets/room_card.dart
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
-import '../Models/room.dart';
-import '../Models/expense.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:share_plus/share_plus.dart';
+import '../models/room.dart';
+import '../models/expense.dart';
+import '../services/deep_link_service.dart';
 import '../services/firestore_service.dart';
+import '../services/local_cache_service.dart';
 import '../utils/formatters.dart';
 import '../providers/auth_provider.dart';
 import '../screens/notifications/room_notifications_screen.dart';
-import '../Models/payment.dart';
+import '../models/payment.dart';
 import '../screens/expenses/balances_screen.dart';
 import '../screens/home/expense_analytics_screen.dart';
 import 'safe_web_image.dart';
@@ -19,6 +24,7 @@ class RoomCard extends StatelessWidget {
   final VoidCallback? onTasksTap;
   final VoidCallback? onChatTap;
   final VoidCallback? onMorePressed;
+  final VoidCallback? onAddUserPressed;
   final VoidCallback? onFolderTap;
   final bool showTasksAction;
   final bool showSettingsAction;
@@ -33,6 +39,7 @@ class RoomCard extends StatelessWidget {
     this.onTasksTap,
     this.onChatTap,
     this.onMorePressed,
+    this.onAddUserPressed,
     this.onFolderTap,
     this.showTasksAction = true,
     this.showSettingsAction = true,
@@ -57,7 +64,8 @@ class RoomCard extends StatelessWidget {
         final horizontalMargin = constraints.maxWidth < 360 ? 8.0 : 8.0;
         final cardPadding = constraints.maxWidth < 360 ? 12.0 : 16.0;
 
-        return Container(
+        return RepaintBoundary(
+          child: Container(
           margin: EdgeInsets.symmetric(
             horizontal: horizontalMargin,
             vertical: 8,
@@ -94,49 +102,32 @@ class RoomCard extends StatelessWidget {
                   children: [
                     Row(
                       children: [
-                        // Modern gradient avatar
+                        // Clean room avatar matching card pill aesthetic
                         GestureDetector(
                           onTap: onMorePressed,
-                          child: Container(
-                            width: 60,
-                            height: 60,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(16),
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.primary.withValues(alpha: 0.3),
-                                  blurRadius: 8,
-                                  offset: const Offset(0, 4),
-                                ),
-                              ],
-                            ),
+                          child: SizedBox(
+                            width: 54,
+                            height: 54,
                             child: ClipRRect(
-                              borderRadius: BorderRadius.circular(16),
+                              borderRadius: BorderRadius.circular(15),
                               child: Stack(
                                 fit: StackFit.expand,
                                 children: [
-                                  // Fallback Gradient & Initials (always visible as base or if error)
                                   Container(
                                     decoration: BoxDecoration(
-                                      gradient: LinearGradient(
-                                        colors: [
-                                          Theme.of(context).colorScheme.primary,
-                                          Theme.of(
-                                            context,
-                                          ).colorScheme.secondary,
-                                        ],
-                                      ),
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .primary
+                                          .withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(15),
                                     ),
                                     child: Center(
-                                      child: Text(
-                                        _initials(room.name),
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 24,
-                                          color: Colors.white,
-                                        ),
+                                      child: Icon(
+                                        Icons.meeting_room_rounded,
+                                        size: 26,
+                                        color: Theme.of(
+                                          context,
+                                        ).colorScheme.primary,
                                       ),
                                     ),
                                   ),
@@ -180,38 +171,60 @@ class RoomCard extends StatelessWidget {
                             ],
                           ),
                         ),
-                        // Notification icon with badge
-                        _NotificationBadge(roomId: room.id),
+                        // Notification and Settings icons side-by-side
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _NotificationBadge(roomId: room.id),
+                            if (showSettingsAction &&
+                                onMorePressed != null) ...[
+                              const SizedBox(width: 8),
+                              _buildTopIconButton(
+                                context,
+                                icon: Icons.settings_rounded,
+                                tooltip: 'Room Settings',
+                                onPressed: onMorePressed!,
+                              ),
+                            ],
+                          ],
+                        ),
                       ],
                     ),
                     const SizedBox(height: 16),
-                    // Info chips
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        _buildInfoChip(
-                          context,
-                          Icons.people_rounded,
-                          '$membersCount member${membersCount == 1 ? '' : 's'}',
-                        ),
-                        _buildInfoChip(
-                          context,
-                          Icons.insights_rounded,
-                          'Analytics',
-                          onTap: () {
-                            Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                builder: (context) =>
-                                    ExpenseAnalyticsScreen(room: room),
-                              ),
-                            );
-                          },
-                        ),
-                        // My balance chip (you owe / you get) for this room
-                        if (showBalanceChip) _MyBalanceChip(roomId: room.id),
-                      ],
+                    // Info chips (always single line)
+                    FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerLeft,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _buildInfoChip(
+                            context,
+                            Icons.people_rounded,
+                            '$membersCount member${membersCount == 1 ? '' : 's'}',
+                            onTap: () => _showRoomMembersSheet(context),
+                          ),
+                          const SizedBox(width: 8),
+                          _buildInfoChip(
+                            context,
+                            Icons.insights_rounded,
+                            'Analytics',
+                            onTap: () {
+                              Navigator.push(
+                                context,
+                                MaterialPageRoute(
+                                  builder: (context) =>
+                                      ExpenseAnalyticsScreen(room: room),
+                                ),
+                              );
+                            },
+                          ),
+                          if (showBalanceChip) ...[
+                            const SizedBox(width: 8),
+                            _MyBalanceChip(roomId: room.id),
+                          ],
+                        ],
+                      ),
                     ),
                     const SizedBox(height: 12),
                     // Action buttons - Responsive
@@ -265,15 +278,14 @@ class RoomCard extends StatelessWidget {
                                 onPressed: onFolderTap,
                               ),
                             ],
-                            if (showSettingsAction &&
-                                onMorePressed != null) ...[
-                              SizedBox(width: spacing),
-                              _buildIconOnlyButton(
-                                context,
-                                icon: Icons.settings_rounded,
-                                onPressed: onMorePressed,
-                              ),
-                            ],
+                            SizedBox(width: spacing),
+                            _buildIconOnlyButton(
+                              context,
+                              icon: Icons.person_add_rounded,
+                              onPressed:
+                                  onAddUserPressed ??
+                                  () => _showInviteSheet(context),
+                            ),
                           ],
                         );
                       },
@@ -283,6 +295,7 @@ class RoomCard extends StatelessWidget {
               ),
             ),
           ),
+        ),
         );
       },
     );
@@ -401,19 +414,516 @@ class RoomCard extends StatelessWidget {
     );
   }
 
-  String _initials(String name) {
-    final parts = name.trim().split(RegExp(r'\s+'));
-    if (parts.isEmpty) return '';
-    final first = parts.first.isNotEmpty ? parts.first[0] : '';
-    final second = parts.length > 1 && parts[1].isNotEmpty ? parts[1][0] : '';
-    return (first + second).toUpperCase();
+  Widget _buildTopIconButton(
+    BuildContext context, {
+    required IconData icon,
+    required VoidCallback onPressed,
+    String? tooltip,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Tooltip(
+      message: tooltip ?? '',
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: BorderRadius.circular(12),
+        child: Container(
+          padding: const EdgeInsets.all(8),
+          decoration: BoxDecoration(
+            color: primary.withValues(alpha: 0.1),
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Icon(icon, size: 24, color: primary),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _showRoomMembersSheet(BuildContext context) async {
+    final colorScheme = Theme.of(context).colorScheme;
+    final currentUid = Provider.of<AuthProvider>(
+      context,
+      listen: false,
+    ).firebaseUser?.uid;
+
+    final activeGuests = room.guests.entries
+        .where((e) => e.value is Map && e.value['isActive'] != false)
+        .toList();
+    final totalCount = room.members.length + activeGuests.length;
+
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Container(
+            margin: const EdgeInsets.all(12),
+            constraints: BoxConstraints(
+              maxHeight: MediaQuery.of(ctx).size.height * 0.72,
+            ),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const SizedBox(height: 10),
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 14, 12, 10),
+                  child: Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(8),
+                        decoration: BoxDecoration(
+                          color: colorScheme.primary.withValues(alpha: 0.1),
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Icon(
+                          Icons.people_rounded,
+                          color: colorScheme.primary,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              'Room Members ($totalCount)',
+                              style: const TextStyle(
+                                fontSize: 17,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFF1A1F36),
+                              ),
+                            ),
+                            Text(
+                              room.name,
+                              style: TextStyle(
+                                fontSize: 12.5,
+                                color: Colors.grey[600],
+                              ),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ],
+                        ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.close_rounded),
+                        onPressed: () => Navigator.pop(ctx),
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1),
+                Flexible(
+                  child: FutureBuilder<Map<String, Map<String, dynamic>>>(
+                    future: room.members.isEmpty
+                        ? Future.value({})
+                        : FirestoreService().getUsersProfiles(room.members),
+                    builder: (context, snapshot) {
+                      if (snapshot.connectionState == ConnectionState.waiting &&
+                          !snapshot.hasData) {
+                        return const Padding(
+                          padding: EdgeInsets.all(32),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+
+                      final profiles = snapshot.data ?? {};
+                      return ListView(
+                        shrinkWrap: true,
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
+                        children: [
+                          ...room.members.map((uid) {
+                            final p = profiles[uid];
+                            final name =
+                                (p?['displayName'] ??
+                                        p?['name'] ??
+                                        (p?['email'] is String
+                                            ? (p!['email'] as String).split(
+                                                '@',
+                                              )[0]
+                                            : uid))
+                                    as String;
+                            final email = p?['email'] as String?;
+                            final photoUrl =
+                                (p?['photoUrl'] ?? p?['photoURL']) as String?;
+                            final isMe = currentUid == uid;
+                            final isCreator = uid == room.createdBy;
+
+                            Widget fallbackAvatar() => CircleAvatar(
+                              radius: 20,
+                              backgroundColor: colorScheme.primary.withValues(
+                                alpha: 0.12,
+                              ),
+                              child: Text(
+                                name.isNotEmpty ? name[0].toUpperCase() : '?',
+                                style: TextStyle(
+                                  color: colorScheme.primary,
+                                  fontWeight: FontWeight.w700,
+                                ),
+                              ),
+                            );
+
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: const Color(0xFFEDF0F7),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  if (photoUrl != null && photoUrl.isNotEmpty)
+                                    ClipOval(
+                                      child: SizedBox(
+                                        width: 40,
+                                        height: 40,
+                                        child: SafeWebImage(
+                                          photoUrl,
+                                          fit: BoxFit.cover,
+                                          errorBuilder: (_, _, _) =>
+                                              fallbackAvatar(),
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    fallbackAvatar(),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Row(
+                                          children: [
+                                            Flexible(
+                                              child: Text(
+                                                isMe ? '$name (You)' : name,
+                                                style: const TextStyle(
+                                                  fontWeight: FontWeight.w600,
+                                                  fontSize: 14.5,
+                                                  color: Color(0xFF1A1F36),
+                                                ),
+                                                maxLines: 1,
+                                                overflow: TextOverflow.ellipsis,
+                                              ),
+                                            ),
+                                            if (isCreator) ...[
+                                              const SizedBox(width: 6),
+                                              Container(
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                      horizontal: 6,
+                                                      vertical: 2,
+                                                    ),
+                                                decoration: BoxDecoration(
+                                                  color: colorScheme.primary
+                                                      .withValues(alpha: 0.12),
+                                                  borderRadius:
+                                                      BorderRadius.circular(6),
+                                                ),
+                                                child: Text(
+                                                  'Creator',
+                                                  style: TextStyle(
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w700,
+                                                    color: colorScheme.primary,
+                                                  ),
+                                                ),
+                                              ),
+                                            ],
+                                          ],
+                                        ),
+                                        if (email != null &&
+                                            email.isNotEmpty) ...[
+                                          const SizedBox(height: 2),
+                                          Text(
+                                            email,
+                                            style: TextStyle(
+                                              fontSize: 12,
+                                              color: Colors.grey[600],
+                                            ),
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                          ...activeGuests.map((entry) {
+                            final guestMap = entry.value as Map;
+                            final guestName =
+                                (guestMap['name'] ?? 'Guest') as String;
+                            return Container(
+                              margin: const EdgeInsets.only(bottom: 8),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xFFF8FAFC),
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(
+                                  color: const Color(0xFFEDF0F7),
+                                ),
+                              ),
+                              child: Row(
+                                children: [
+                                  CircleAvatar(
+                                    radius: 20,
+                                    backgroundColor: Colors.orange.withValues(
+                                      alpha: 0.12,
+                                    ),
+                                    child: const Icon(
+                                      Icons.person_outline_rounded,
+                                      color: Colors.orange,
+                                      size: 20,
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Text(
+                                      guestName,
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                        fontSize: 14.5,
+                                        color: Color(0xFF1A1F36),
+                                      ),
+                                    ),
+                                  ),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 7,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: Colors.orange.withValues(
+                                        alpha: 0.12,
+                                      ),
+                                      borderRadius: BorderRadius.circular(6),
+                                    ),
+                                    child: const Text(
+                                      'Guest',
+                                      style: TextStyle(
+                                        fontSize: 10.5,
+                                        fontWeight: FontWeight.w700,
+                                        color: Colors.orange,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }),
+                        ],
+                      );
+                    },
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 48,
+                    child: ElevatedButton.icon(
+                      onPressed: () {
+                        Navigator.pop(ctx);
+                        _showInviteSheet(context);
+                      },
+                      icon: const Icon(Icons.person_add_rounded, size: 19),
+                      label: const Text(
+                        'Share & Add More Members',
+                        style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15,
+                        ),
+                      ),
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: colorScheme.primary,
+                        foregroundColor: Colors.white,
+                        elevation: 0,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(14),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showInviteSheet(BuildContext context) async {
+    final colorScheme = Theme.of(context).colorScheme;
+    final shareCode = room.joinCode.trim().isNotEmpty
+        ? room.joinCode.trim().toUpperCase()
+        : room.id;
+    await showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (ctx) {
+        return SafeArea(
+          child: Container(
+            margin: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(24, 14, 24, 24),
+            decoration: BoxDecoration(
+              color: colorScheme.surface,
+              borderRadius: BorderRadius.circular(24),
+            ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Container(
+                  width: 40,
+                  height: 4,
+                  decoration: BoxDecoration(
+                    color: Colors.grey[300],
+                    borderRadius: BorderRadius.circular(2),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.person_add_rounded, color: colorScheme.primary),
+                    const SizedBox(width: 10),
+                    Text(
+                      'Invite to ${room.name}',
+                      style: const TextStyle(
+                        fontSize: 18,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                QrImageView(
+                  data: DeepLinkService().createRoomInviteLink(room.id),
+                  version: QrVersions.auto,
+                  size: 140,
+                  backgroundColor: Colors.white,
+                ),
+                const SizedBox(height: 12),
+                SelectableText(
+                  shareCode,
+                  style: const TextStyle(
+                    fontSize: 20,
+                    fontFamily: 'monospace',
+                    fontWeight: FontWeight.bold,
+                    letterSpacing: 3,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: OutlinedButton.icon(
+                        onPressed: () {
+                          Clipboard.setData(ClipboardData(text: shareCode));
+                          Navigator.pop(ctx);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Room code copied to clipboard!'),
+                              backgroundColor: Colors.green,
+                              behavior: SnackBarBehavior.floating,
+                            ),
+                          );
+                        },
+                        icon: const Icon(Icons.content_copy_rounded, size: 18),
+                        label: const Text('Copy Code'),
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: FilledButton.icon(
+                        onPressed: () {
+                          final inviteLink = DeepLinkService()
+                              .createRoomInviteLink(room.id);
+                          final message =
+                              'Join my room "${room.name}" on One Room! 🏠\n\n'
+                              'Tap to join (opens One Room or Play Store):\n'
+                              '$inviteLink\n\n'
+                              'Or enter Room Code in the app: $shareCode';
+                          Share.share(
+                            message,
+                            subject: 'Join my One Room group!',
+                          );
+                        },
+                        icon: const Icon(Icons.share_rounded, size: 18),
+                        label: const Text('Share'),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        );
+      },
+    );
   }
 }
 
-class _MyBalanceChip extends StatelessWidget {
+class _MyBalanceChip extends StatefulWidget {
   final String roomId;
 
   const _MyBalanceChip({required this.roomId});
+
+  @override
+  State<_MyBalanceChip> createState() => _MyBalanceChipState();
+}
+
+class _MyBalanceChipState extends State<_MyBalanceChip> {
+  late Stream<List<Expense>> _expensesStream;
+  late Stream<List<Map<String, dynamic>>> _paymentsStream;
+  double? _lastSavedNet;
+
+  @override
+  void initState() {
+    super.initState();
+    _initStreams();
+  }
+
+  @override
+  void didUpdateWidget(covariant _MyBalanceChip oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId) {
+      _initStreams();
+    }
+  }
+
+  void _initStreams() {
+    final fs = FirestoreService();
+    _expensesStream = fs.getExpensesStream(widget.roomId);
+    _paymentsStream = fs.paymentsForRoom(widget.roomId);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -423,24 +933,33 @@ class _MyBalanceChip extends StatelessWidget {
     ).firebaseUser?.uid;
     if (uid == null || uid.isEmpty) return const SizedBox.shrink();
 
-    // Include payments in the balance shown on the home card so it's consistent
-    // with the Balances screen. We first listen to expenses, then combine with
-    // payments and compute the net using BalanceCalculator.calculateBalancesWithPayments.
+    final cachedBalance = LocalCacheService().getRoomBalanceSync(
+      uid,
+      widget.roomId,
+    );
+
     return StreamBuilder<List<Expense>>(
-      stream: FirestoreService().getExpensesStream(roomId),
+      stream: _expensesStream,
       builder: (context, expenseSnapshot) {
-        if (!expenseSnapshot.hasData) return const SizedBox.shrink();
+        if (!expenseSnapshot.hasData) {
+          if (cachedBalance != null) {
+            return _buildBalanceChip(context, cachedBalance, widget.roomId);
+          }
+          return const SizedBox.shrink();
+        }
         final expenses = expenseSnapshot.data!;
 
         return StreamBuilder<List<Map<String, dynamic>>>(
-          stream: FirestoreService().paymentsForRoom(roomId),
+          stream: _paymentsStream,
           builder: (context, paymentSnapshot) {
             if (!paymentSnapshot.hasData) {
-              // If we at least have expenses, show the old calculation while payments load.
+              if (cachedBalance != null) {
+                return _buildBalanceChip(context, cachedBalance, widget.roomId);
+              }
               if (expenses.isEmpty) return const SizedBox.shrink();
               final balances = BalanceCalculator.calculateBalances(expenses);
               final net = balances[uid] ?? 0.0;
-              return _buildBalanceChip(context, net, roomId);
+              return _buildBalanceChip(context, net, widget.roomId);
             }
 
             final paymentMaps = paymentSnapshot.data!;
@@ -469,7 +988,11 @@ class _MyBalanceChip extends StatelessWidget {
               payments,
             );
             final net = balances[uid] ?? 0.0;
-            return _buildBalanceChip(context, net, roomId);
+            if (_lastSavedNet != net) {
+              _lastSavedNet = net;
+              LocalCacheService().saveRoomBalance(uid, widget.roomId, net);
+            }
+            return _buildBalanceChip(context, net, widget.roomId);
           },
         );
       },
@@ -482,11 +1005,11 @@ class _MyBalanceChip extends StatelessWidget {
     IconData icon;
 
     if (net > 0.01) {
-      label = 'You get ${Formatters.formatCurrency(net)}';
+      label = Formatters.formatCurrency(net);
       color = Colors.green;
       icon = Icons.trending_up_rounded;
     } else if (net < -0.01) {
-      label = 'You owe ${Formatters.formatCurrency(net.abs())}';
+      label = Formatters.formatCurrency(net.abs());
       color = Colors.red;
       icon = Icons.trending_down_rounded;
     } else {
@@ -531,35 +1054,56 @@ class _MyBalanceChip extends StatelessWidget {
   }
 }
 
-class _NotificationBadge extends StatelessWidget {
+class _NotificationBadge extends StatefulWidget {
   final String roomId;
 
   const _NotificationBadge({required this.roomId});
 
   @override
-  Widget build(BuildContext context) {
+  State<_NotificationBadge> createState() => _NotificationBadgeState();
+}
+
+class _NotificationBadgeState extends State<_NotificationBadge> {
+  Stream<int>? _unreadStream;
+  String? _uid;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
     final uid = Provider.of<AuthProvider>(
       context,
       listen: false,
     ).firebaseUser?.uid;
+    if (uid != _uid) {
+      _uid = uid;
+      _unreadStream = (uid != null && uid.isNotEmpty)
+          ? FirestoreService().getUnreadNotificationCount(
+              roomId: widget.roomId,
+              userId: uid,
+            )
+          : null;
+    }
+  }
 
-    if (uid == null || uid.isEmpty) return const SizedBox.shrink();
+  @override
+  void didUpdateWidget(covariant _NotificationBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.roomId != widget.roomId && _uid != null && _uid!.isNotEmpty) {
+      _unreadStream = FirestoreService().getUnreadNotificationCount(
+        roomId: widget.roomId,
+        userId: _uid!,
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_unreadStream == null) return const SizedBox.shrink();
 
     return StreamBuilder<int>(
-      stream: FirestoreService().getUnreadNotificationCount(
-        roomId: roomId,
-        userId: uid,
-      ),
+      stream: _unreadStream,
       builder: (context, snapshot) {
         final unreadCount = snapshot.data ?? 0;
-
-        // Debug logging
-        if (snapshot.hasError) {
-          print('❌ Error getting notification count: ${snapshot.error}');
-        }
-        if (snapshot.hasData) {
-          print('🔔 Notification count for room $roomId: $unreadCount');
-        }
 
         return InkWell(
           onTap: () => _openNotifications(context),
@@ -618,7 +1162,8 @@ class _NotificationBadge extends StatelessWidget {
 
   void _openNotifications(BuildContext context) async {
     // Get the room object from Firestore
-    final roomSnapshot = await FirestoreService().streamRoomById(roomId).first;
+    final roomSnapshot =
+        await FirestoreService().streamRoomById(widget.roomId).first;
 
     if (roomSnapshot == null) return;
 

@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:google_mobile_ads/google_mobile_ads.dart';
 
@@ -17,7 +18,9 @@ Future<void> showVideoAd(BuildContext context,
   );
 
   final String adUnitId = Platform.isAndroid
-      ? 'ca-app-pub-1174538697381859/9299009439' // Android Real Interstitial ID (Download)
+      ? (kDebugMode
+            ? 'ca-app-pub-3940256099942544/1033173712' // Android Interstitial Test ID in debug
+            : 'ca-app-pub-1174538697381859/9299009439') // Android Real Interstitial ID (Download)
       : 'ca-app-pub-3940256099942544/4411468910'; // iOS Interstitial Test ID
 
   InterstitialAd.load(

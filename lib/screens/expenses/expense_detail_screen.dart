@@ -2,7 +2,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:firebase_auth/firebase_auth.dart';
-import '../../Models/expense.dart';
+import '../../models/expense.dart';
 import '../../services/firestore_service.dart';
 import '../../widgets/safe_web_image.dart';
 import 'add_expense_sheet.dart';
@@ -20,20 +20,33 @@ class ExpenseDetailScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final firestoreService = Provider.of<FirestoreService>(context);
-    final currentUser = FirebaseAuth.instance.currentUser!;
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser == null) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Expense Details')),
+        body: const Center(child: Text('Please sign in to view expense details.')),
+      );
+    }
 
     return StreamBuilder<Expense?>(
       stream: firestoreService.getExpenseStream(roomId, expense.id),
       initialData: expense,
       builder: (context, snapshot) {
-        if (!snapshot.hasData) {
+        if (snapshot.connectionState == ConnectionState.waiting &&
+            !snapshot.hasData) {
           return Scaffold(
             appBar: AppBar(title: const Text('Expense Details')),
             body: const Center(child: CircularProgressIndicator()),
           );
         }
 
-        final currentExpense = snapshot.data!;
+        final currentExpense = snapshot.data;
+        if (currentExpense == null) {
+          return Scaffold(
+            appBar: AppBar(title: const Text('Expense Details')),
+            body: const Center(child: Text('This expense is no longer available.')),
+          );
+        }
         final category = ExpenseCategory.getCategory(currentExpense.category);
 
         return _buildExpenseDetails(
@@ -61,12 +74,12 @@ class ExpenseDetailScreen extends StatelessWidget {
           IconButton(
             icon: const Icon(Icons.edit),
             onPressed: () async {
-              final result = await showModalBottomSheet(
-                context: context,
-                isScrollControlled: true,
-                backgroundColor: Colors.transparent,
-                builder: (context) =>
-                    AddExpenseSheet(roomId: roomId, expense: currentExpense),
+              final result = await Navigator.push<bool>(
+                context,
+                MaterialPageRoute(
+                  builder: (context) =>
+                      AddExpenseSheet(roomId: roomId, expense: currentExpense),
+                ),
               );
               if (result == true && context.mounted) {
                 Navigator.pop(context); // Go back to refresh the list

@@ -1,58 +1,92 @@
 rules_version = '2';
 
 // Firebase Storage Security Rules
+// Restricts all data access to verified owners and room members
 service firebase.storage {
   match /b/{bucket}/o {
     // Helper function to check if user is authenticated
     function isSignedIn() {
       return request.auth != null;
     }
-    
-    // User profile photos
-    match /users/{userId}/profile.jpg {
-      // Users can read anyone's profile photo
-      allow read: if true;
-      
-      // Users can only upload/update their own profile photo
-      allow write: if isSignedIn() && request.auth.uid == userId;
+
+    // Helper function to check if user is an authorized member of the room
+    function isMemberOfRoom(roomId) {
+      return isSignedIn() &&
+        request.auth.uid in firestore.get(/databases/(default)/documents/rooms/$(roomId)).data.members;
     }
     
-    // Room photos
-    match /rooms/{roomId}/{photoFile} {
-      // Anyone can read room photos
-      allow read: if true;
-      
-      // Only authenticated users can upload room photos
-      // (room membership check is done in client-side)
-      allow write: if isSignedIn();
+    // User profile photos and personal assets
+    match /users/{userId}/{allFiles=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId
+                   && (request.resource == null || (request.resource.size < 10 * 1024 * 1024 && request.resource.contentType.matches('image/.*')));
+    }
+
+    // Udhar (personal debt tracking) images and receipts - strictly personal to the user
+    match /udhar_images/{userId}/{allFiles=**} {
+      allow read: if isSignedIn() && request.auth.uid == userId;
+      allow write: if isSignedIn() && request.auth.uid == userId
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/octet-stream')));
+    }
+
+    // Trip cover / personal images
+    match /trip_images/{userId}/{allFiles=**} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn() && request.auth.uid == userId
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/octet-stream')));
+    }
+    
+    // Room photos and assets (only room members can read and write)
+    match /rooms/{roomId}/{allFiles=**} {
+      allow read: if isMemberOfRoom(roomId);
+      allow write: if isMemberOfRoom(roomId)
+                   && (request.resource == null || (request.resource.size < 50 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*') || request.resource.contentType == 'application/octet-stream')));
+    }
+
+    // Room shared media (trip photos, videos, etc.)
+    match /room_media/{roomId}/{allFiles=**} {
+      allow read: if isMemberOfRoom(roomId);
+      allow write: if isMemberOfRoom(roomId)
+                   && (request.resource == null || (request.resource.size < 50 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*') || request.resource.contentType == 'application/octet-stream')));
     }
     
     // Expense bill images
-    match /expenses/{roomId}/{filename} {
-      // Anyone can read expense bills
-      allow read: if true;
-      
-      // Only authenticated users can upload expense bills
-      allow write: if isSignedIn();
-    }
-    
-    // Chat media (images, videos, audio)
-    match /rooms/{roomId}/chat/{filename} {
-      // Anyone can read chat media
-      allow read: if true;
-      
-      // Only authenticated users can upload chat media
-      allow write: if isSignedIn();
+    match /expenses/{roomId}/{allFiles=**} {
+      allow read: if isMemberOfRoom(roomId);
+      allow write: if isMemberOfRoom(roomId)
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf' || request.resource.contentType == 'application/octet-stream')));
     }
 
-    // Bug report attachments
-    match /bug_reports/{userId}/{folder}/{filename} {
-      // Allow read for authenticated users (support team / reporter)
-      allow read: if isSignedIn();
-      // Only the reporter can upload their files
-      allow write: if isSignedIn() && request.auth.uid == userId;
+    // Receipts subpath
+    match /receipts/{roomId}/{allFiles=**} {
+      allow read: if isMemberOfRoom(roomId);
+      allow write: if isMemberOfRoom(roomId)
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType == 'application/pdf' || request.resource.contentType == 'application/octet-stream')));
+    }
+
+    // Bug report attachments (only the reporter can read and upload their own reports)
+    match /bug_reports/{userId}/{allFiles=**} {
+      allow read, write: if isSignedIn() && request.auth.uid == userId
+                         && (request.resource == null || (request.resource.size < 30 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*') || request.resource.contentType == 'application/octet-stream')));
+    }
+
+    // Community direct chat media (images & videos between chat members)
+    match /community_direct_chats/{chatId}/{allFiles=**} {
+      allow read: if isSignedIn() &&
+        request.auth.uid in firestore.get(/databases/(default)/documents/community_direct_chats/$(chatId)).data.memberUids;
+      allow write: if isSignedIn() &&
+        request.auth.uid in firestore.get(/databases/(default)/documents/community_direct_chats/$(chatId)).data.memberUids &&
+        (request.resource == null || (request.resource.size < 50 * 1024 * 1024 && (request.resource.contentType.matches('image/.*') || request.resource.contentType.matches('video/.*'))));
     }
     
+    // Community Flea Market item images
+    match /community_market/{fileName} {
+      allow read: if isSignedIn();
+      allow write: if isSignedIn()
+                   && fileName.matches('market_[0-9]+_' + request.auth.uid + '\\.jpg')
+                   && (request.resource == null || (request.resource.size < 15 * 1024 * 1024 && request.resource.contentType.matches('image/.*')));
+    }
+
     // Default deny all other paths
     match /{allPaths=**} {
       allow read, write: if false;

@@ -1,36 +1,55 @@
 // ignore_for_file: avoid_print
 // lib/services/chat_service.dart
 // import 'dart:io'; // Removed for web support
+import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_storage/firebase_storage.dart';
 import 'package:image_picker/image_picker.dart'; // For XFile
-import '../Models/chat_message.dart';
-import '../Models/room_notification.dart';
+import '../models/chat_message.dart';
+import '../models/room_notification.dart';
 import 'notification_helper.dart';
+import '../utils/image_compressor.dart';
 import 'firestore_service.dart';
+import 'local_cache_service.dart';
 
 class ChatService {
   final _db = FirebaseFirestore.instance;
   final _auth = FirebaseAuth.instance;
   final _storage = FirebaseStorage.instance;
+  final _cache = LocalCacheService();
 
   CollectionReference _roomChatRef(String roomId) =>
       _db.collection('rooms').doc(roomId).collection('chats');
 
-  Stream<List<ChatMessage>> streamMessages(String roomId) {
-    return _roomChatRef(roomId)
+  Stream<List<ChatMessage>> streamMessages(String roomId) async* {
+    final cached = _cache.getRoomListSync('chats', roomId);
+    if (cached != null && cached.isNotEmpty) {
+      yield cached
+          .map((m) => ChatMessage.fromDoc((m['id'] ?? '') as String, m))
+          .toList();
+    }
+
+    yield* _roomChatRef(roomId)
         .orderBy('createdAt', descending: true)
         .limit(200)
         .snapshots()
-        .map(
-          (snap) => snap.docs
+        .map((snap) {
+          if (!snap.metadata.isFromCache || cached == null) {
+            final rawList = snap.docs
+                .map((d) => {...d.data() as Map<String, dynamic>, 'id': d.id})
+                .toList();
+            unawaited(
+              _cache.saveRoomList('chats', roomId, rawList, maxItems: 60),
+            );
+          }
+          return snap.docs
               .map(
                 (d) =>
                     ChatMessage.fromDoc(d.id, d.data() as Map<String, dynamic>),
               )
-              .toList(),
-        );
+              .toList();
+        });
   }
 
   Stream<ChatMessage> streamSingleMessage(String roomId, String messageId) {
@@ -111,7 +130,9 @@ class ChatService {
     final id = _db.collection('_ids').doc().id;
     final ref = _storage.ref().child('rooms/$roomId/chat/$id.$ext');
 
-    final bytes = await file.readAsBytes();
+    final bytes = contentType.startsWith('image/')
+        ? await ImageCompressor.compressXFileToMax2Mb(file)
+        : await file.readAsBytes();
     final task = await ref.putData(
       bytes,
       SettableMetadata(contentType: contentType),

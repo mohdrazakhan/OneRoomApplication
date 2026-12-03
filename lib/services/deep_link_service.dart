@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:app_links/app_links.dart';
 import 'package:flutter/material.dart';
 
@@ -9,6 +10,10 @@ class DeepLinkService {
 
   DeepLinkService._internal();
 
+  StreamSubscription<Uri>? _linkSub;
+  String? _lastHandledRoomId;
+  DateTime? _lastHandledAt;
+
   /// Initialize and listen for deep links
   Future<void> initialize(BuildContext context) async {
     final navigator = Navigator.of(context);
@@ -19,8 +24,9 @@ class DeepLinkService {
         _handleDeepLink(navigator, initialUri);
       }
 
-      // Listen for links while app is running (warm start)
-      _appLinks.uriLinkStream.listen(
+      // Cancel any previous subscription (e.g. after sign-out/sign-in)
+      await _linkSub?.cancel();
+      _linkSub = _appLinks.uriLinkStream.listen(
         (Uri uri) {
           _handleDeepLink(navigator, uri);
         },
@@ -37,21 +43,29 @@ class DeepLinkService {
   void _handleDeepLink(NavigatorState navigator, Uri uri) {
     debugPrint('Deep link received: $uri');
 
-    // Extract room ID from URL
-    // Example URLs:
-    // - https://oneroom.living/join/ABC123
-    // - oneroom://join/ABC123
+    String? roomId;
+    if (uri.scheme == 'oneroom' &&
+        uri.host == 'join' &&
+        uri.pathSegments.isNotEmpty) {
+      roomId = uri.pathSegments.first;
+    } else if (uri.pathSegments.isNotEmpty &&
+        uri.pathSegments.first == 'join' &&
+        uri.pathSegments.length > 1) {
+      roomId = uri.pathSegments[1];
+    }
 
-    if (uri.pathSegments.isNotEmpty) {
-      final firstSegment = uri.pathSegments.first;
-
-      if (firstSegment == 'join' && uri.pathSegments.length > 1) {
-        final roomId = uri.pathSegments[1];
-        debugPrint('Navigating to join room with ID: $roomId');
-
-        // Navigate to join room screen with room ID
-        navigator.pushNamed('/join-room', arguments: {'roomId': roomId});
+    if (roomId != null && roomId.isNotEmpty) {
+      final now = DateTime.now();
+      if (_lastHandledRoomId == roomId &&
+          _lastHandledAt != null &&
+          now.difference(_lastHandledAt!) < const Duration(seconds: 3)) {
+        return;
       }
+      _lastHandledRoomId = roomId;
+      _lastHandledAt = now;
+
+      debugPrint('Navigating to join room with ID: $roomId');
+      navigator.pushNamed('/join-room', arguments: {'roomId': roomId});
     }
   }
 

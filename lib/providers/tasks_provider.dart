@@ -1,8 +1,8 @@
 // lib/providers/tasks_provider.dart
 import 'package:flutter/material.dart';
 import 'package:cloud_firestore/cloud_firestore.dart';
-import '../Models/task_category.dart';
-import '../Models/task.dart';
+import '../models/task_category.dart';
+import '../models/task.dart';
 import '../services/firestore_service.dart';
 import '../services/notification_helper.dart';
 

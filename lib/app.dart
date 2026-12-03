@@ -13,6 +13,7 @@ import 'services/deep_link_service.dart';
 // Screens (adjust imports if your paths differ)
 import 'screens/auth/login_screen.dart';
 import 'screens/auth/signup_screen.dart';
+import 'screens/auth/account_recovery_screen.dart';
 import 'screens/home/dashboard_screen.dart';
 import 'screens/home/create_room_screen.dart';
 import 'screens/home/join_room_screen.dart';
@@ -120,7 +121,7 @@ class MyApp extends StatelessWidget {
     );
 
     return MaterialApp(
-      title: 'One-Room',
+      title: 'One Room',
       debugShowCheckedModeBanner: false,
       theme: baseTheme,
       navigatorKey: NavigationService().navigatorKey,
@@ -139,13 +140,34 @@ class MyApp extends StatelessWidget {
 
       // onGenerateRoute handles routes that need arguments (e.g., room id + name)
       onGenerateRoute: (settings) {
-        // Join room with optional roomId from deep link
+        // Join room with optional roomId from deep link (/join-room or /join/{code})
         if (settings.name == routeJoinRoom) {
           final args = settings.arguments as Map<String, dynamic>?;
           final roomId = args?['roomId'] as String?;
           return MaterialPageRoute(
             builder: (_) => JoinRoomScreen(roomId: roomId),
           );
+        }
+
+        if (settings.name != null) {
+          final uri = Uri.tryParse(settings.name!);
+          String? deepLinkRoomId;
+          if (uri != null) {
+            if (uri.scheme == 'oneroom' &&
+                uri.host == 'join' &&
+                uri.pathSegments.isNotEmpty) {
+              deepLinkRoomId = uri.pathSegments.first;
+            } else if (uri.pathSegments.isNotEmpty &&
+                uri.pathSegments.first == 'join' &&
+                uri.pathSegments.length > 1) {
+              deepLinkRoomId = uri.pathSegments[1];
+            }
+          }
+          if (deepLinkRoomId != null && deepLinkRoomId.isNotEmpty) {
+            return MaterialPageRoute(
+              builder: (_) => JoinRoomScreen(roomId: deepLinkRoomId),
+            );
+          }
         }
 
         if (settings.name == routeRoomExpenses) {
@@ -217,6 +239,7 @@ class AuthWrapper extends StatefulWidget {
 
 class _AuthWrapperState extends State<AuthWrapper> {
   String? _initializedForUid;
+  String? _promptedNameForUid;
 
   @override
   void didChangeDependencies() {
@@ -237,25 +260,137 @@ class _AuthWrapperState extends State<AuthWrapper> {
         SchedulerBinding.instance.addPostFrameCallback((_) {
           roomsProvider.startListening(uid);
 
-          // Initialize Subscription Service to check validity/expiry
-          Provider.of<SubscriptionService>(context, listen: false).init(uid);
-
-          // Setup notifications
-          NotificationService().saveTokenForCurrentUser();
-          NotificationService().initialize();
-          NavigationService().processPendingNotification();
-
-          // Initialize deep linking for room invitations
-          DeepLinkService().initialize(context);
+          // Defer non-blocking startup services slightly so first dashboard frame renders immediately
+          Future.delayed(const Duration(milliseconds: 300), () {
+            if (!mounted) return;
+            Provider.of<SubscriptionService>(context, listen: false).init(uid);
+            NotificationService().saveTokenForCurrentUser();
+            NotificationService().initialize();
+            NavigationService().processPendingNotification();
+            DeepLinkService().initialize(context);
+          });
         });
       }
     } else if (uid == null && _initializedForUid != null) {
       // User signed out
       _initializedForUid = null;
+      _promptedNameForUid = null;
       SchedulerBinding.instance.addPostFrameCallback((_) {
         roomsProvider.stopListening();
       });
     }
+  }
+
+  void _maybePromptForName(BuildContext context, AuthProvider auth) {
+    final uid = auth.firebaseUser?.uid;
+    if (uid == null || !auth.needsDisplayName || _promptedNameForUid == uid) {
+      return;
+    }
+    _promptedNameForUid = uid;
+    SchedulerBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      _showDisplayNamePromptDialog(context, auth);
+    });
+  }
+
+  Future<void> _showDisplayNamePromptDialog(
+    BuildContext context,
+    AuthProvider auth,
+  ) async {
+    final ctrl = TextEditingController();
+    String? validationError;
+    bool saving = false;
+
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(22),
+          ),
+          title: const Row(
+            children: [
+              Icon(Icons.waving_hand_rounded, color: Color(0xFF6366F1)),
+              SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  'What should we call you?',
+                  style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Enter your name so roommates recognize you in rooms and chats.',
+                style: TextStyle(fontSize: 13.5, color: Color(0xFF64748B)),
+              ),
+              const SizedBox(height: 14),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                textCapitalization: TextCapitalization.words,
+                maxLength: 30,
+                decoration: InputDecoration(
+                  hintText: 'Your name',
+                  counterText: '',
+                  errorText: validationError,
+                  prefixIcon: const Icon(Icons.person_outline_rounded),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      setDialogState(() => saving = true);
+                      final randomName = AuthProvider.generateGenZName();
+                      try {
+                        await auth.updateDisplayName(randomName);
+                      } catch (_) {}
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+              child: const Text('Skip'),
+            ),
+            ElevatedButton(
+              onPressed: saving
+                  ? null
+                  : () async {
+                      final name = ctrl.text.trim();
+                      if (name.length < 2) {
+                        setDialogState(
+                          () => validationError = 'Please enter at least 2 characters',
+                        );
+                        return;
+                      }
+                      setDialogState(() {
+                        saving = true;
+                        validationError = null;
+                      });
+                      try {
+                        await auth.updateDisplayName(name);
+                      } catch (_) {}
+                      if (ctx.mounted) Navigator.of(ctx).pop();
+                    },
+              child: saving
+                  ? const SizedBox(
+                      width: 16,
+                      height: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Text('Save'),
+            ),
+          ],
+        ),
+      ),
+    );
+    ctrl.dispose();
   }
 
   @override
@@ -274,7 +409,16 @@ class _AuthWrapperState extends State<AuthWrapper> {
       return const LoginScreen();
     }
 
-    // User is signed in, show dashboard
+    final userProfile = auth.profile;
+    if (userProfile != null && userProfile.isDeleted) {
+      return AccountRecoveryScreen(
+        profile: userProfile,
+        authProvider: auth,
+      );
+    }
+
+    // User is signed in, show dashboard (and prompt for name if phone login lacks one)
+    _maybePromptForName(context, auth);
     return const DashboardScreen();
   }
 }

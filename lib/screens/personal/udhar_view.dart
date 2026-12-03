@@ -3,7 +3,7 @@ import 'package:intl/intl.dart';
 import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../../Models/udhar_transaction.dart';
+import '../../models/udhar_transaction.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/firestore_service.dart';
 import 'add_udhar_sheet.dart';
@@ -287,12 +287,11 @@ class _UdharViewState extends State<UdharView>
     }
 
     if (!mounted) return;
+    final smsHint = Theme.of(this.context).platform == TargetPlatform.iOS
+        ? 'Messages app opened. Tap Send in Messages to deliver.'
+        : 'Messages app opened.';
     ScaffoldMessenger.of(this.context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Messages app opened. iPhone requires you to tap Send there.',
-        ),
-      ),
+      SnackBar(content: Text(smsHint)),
     );
 
     final now = DateTime.now();

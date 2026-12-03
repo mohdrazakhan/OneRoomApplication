@@ -1,6 +1,7 @@
 // lib/services/notification_service.dart
 // import 'dart:io'; // Removed for web support
 import 'dart:async';
+import 'dart:convert';
 import 'package:flutter/foundation.dart'; // For kIsWeb, defaultTargetPlatform
 import 'package:flutter/material.dart';
 import 'package:firebase_messaging/firebase_messaging.dart';
@@ -13,6 +14,36 @@ import '../app.dart';
 import '../screens/chat/chat_screen.dart';
 import '../screens/tasks/my_tasks_dashboard.dart';
 import '../screens/expenses/expenses_list_screen.dart';
+import '../screens/community/direct_chat_screen.dart';
+import '../screens/community/community_hub_screen.dart';
+import '../services/community_service.dart';
+
+/// Mark a direct chat message as delivered when this device actually receives its FCM push.
+Future<void> _markDirectMessageDeliveredFromFcm(
+  Map<String, dynamic> data,
+) async {
+  if (data['type'] != 'direct_chat') return;
+  final chatId = data['chatId']?.toString() ?? '';
+  final messageId = data['messageId']?.toString() ?? '';
+  final senderUid = data['senderUid']?.toString() ?? '';
+  final currentUid = FirebaseAuth.instance.currentUser?.uid;
+  if (chatId.isEmpty ||
+      messageId.isEmpty ||
+      currentUid == null ||
+      currentUid == senderUid) {
+    return;
+  }
+  try {
+    await FirebaseFirestore.instance
+        .collection('community_direct_chats')
+        .doc(chatId)
+        .collection('messages')
+        .doc(messageId)
+        .update({'isDelivered': true});
+  } catch (e) {
+    debugPrint('⚠️ Failed to mark message $messageId delivered from FCM: $e');
+  }
+}
 
 /// Top-level handler for background messages (must be top-level or static)
 @pragma('vm:entry-point')
@@ -26,6 +57,7 @@ Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
       debugPrint('❌ Firebase init error in background: $e');
     }
   }
+  await _markDirectMessageDeliveredFromFcm(message.data);
   debugPrint('📩 Background message: ${message.notification?.title}');
 }
 
@@ -40,6 +72,14 @@ class NotificationService {
 
   bool _initialized = false;
   static const String _defaultChannelId = 'one_room_channel';
+
+  StreamSubscription<QuerySnapshot>? _firestoreNotificationsSub;
+  final Set<String> _seenNotificationIds = {};
+  bool _initialLoadDone = false;
+
+  /// Tracks the currently open 1-on-1 chatId so we don't show push notifications
+  /// while the user is actively viewing that exact chat.
+  String? activeDirectChatId;
 
   bool _isServiceUnavailableError(Object error) {
     final msg = error.toString().toLowerCase();
@@ -146,7 +186,7 @@ class NotificationService {
       onDidReceiveNotificationResponse: _onNotificationTapped,
     );
 
-    // Ensure Android notification channel exists (Android 8+)
+    // Ensure Android notification channels exist (Android 8+)
     if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
       const androidChannel = AndroidNotificationChannel(
         _defaultChannelId,
@@ -154,12 +194,21 @@ class NotificationService {
         description: 'Notifications for room activities',
         importance: Importance.high,
       );
+
+      const communityChatChannel = AndroidNotificationChannel(
+        'community_chat_channel',
+        'Private Messages',
+        description: 'Notifications for private direct messages',
+        importance: Importance.max,
+        sound: RawResourceAndroidNotificationSound('message_tone'),
+        playSound: true,
+      );
+
       try {
-        await _localNotifications
-            .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin
-            >()
-            ?.createNotificationChannel(androidChannel);
+        final plugin = _localNotifications.resolvePlatformSpecificImplementation<
+            AndroidFlutterLocalNotificationsPlugin>();
+        await plugin?.createNotificationChannel(androidChannel);
+        await plugin?.createNotificationChannel(communityChatChannel);
       } catch (e) {
         debugPrint('⚠️ Failed to create notification channel: $e');
       }
@@ -223,6 +272,19 @@ class NotificationService {
         debugPrint('⚠️ Failed to allow token refresh save: $e');
       });
     });
+
+    // Listen to current user's in-app Firestore notifications for real-time alerts
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser != null) {
+      _startListeningToUserNotifications(currentUser.uid);
+    }
+    FirebaseAuth.instance.authStateChanges().listen((user) {
+      if (user != null) {
+        _startListeningToUserNotifications(user.uid);
+      } else {
+        _stopListeningToUserNotifications();
+      }
+    });
   }
 
   Future<bool> _validateMessagingRequirements() async {
@@ -271,6 +333,19 @@ class NotificationService {
   Future<void> _handleForegroundMessage(RemoteMessage message) async {
     debugPrint('📩 Foreground message: ${message.notification?.title}');
 
+    // When logged out, still allow admin / all-users broadcasts,
+    // but block any user-targeted or room-targeted notifications.
+    final currentUser = FirebaseAuth.instance.currentUser;
+    if (currentUser == null) {
+      final isBroadcast =
+          message.from == '/topics/all_users' ||
+          message.data['type'] == 'broadcast' ||
+          (message.data['roomId'] == null &&
+              message.data['chatId'] == null &&
+              message.data['userId'] == null);
+      if (!isBroadcast) return;
+    }
+
     final notification = message.notification;
     if (notification == null) return;
 
@@ -280,22 +355,50 @@ class NotificationService {
     // flutter_local_notifications has partial web support but complex setup.
     if (kIsWeb) return;
 
-    const androidDetails = AndroidNotificationDetails(
-      'one_room_channel',
-      'One Room Notifications',
-      channelDescription: 'Notifications for room activities',
-      importance: Importance.high,
-      priority: Priority.high,
+    final isDirectChat = message.data['type'] == 'direct_chat';
+    if (isDirectChat) {
+      unawaited(_markDirectMessageDeliveredFromFcm(message.data));
+    }
+    final isCommunityType =
+        isDirectChat ||
+        message.data['type'] == 'friend_request' ||
+        message.data['roomId'] == 'community';
+    if (isCommunityType) {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid != null && !(await _isCommunityNotificationEnabled(uid))) {
+        debugPrint('🔕 Suppressing community notification (user preference off)');
+        return;
+      }
+    }
+    final chatId = message.data['chatId'];
+    if (isDirectChat && chatId != null && chatId == activeDirectChatId) {
+      debugPrint('🔕 Suppressing foreground notification — chat $chatId is open');
+      return;
+    }
+
+    final androidDetails = AndroidNotificationDetails(
+      isDirectChat ? 'community_chat_channel' : 'one_room_channel',
+      isDirectChat ? 'Private Messages' : 'One Room Notifications',
+      channelDescription: isDirectChat
+          ? 'Notifications for private direct messages'
+          : 'Notifications for room activities',
+      importance: isDirectChat ? Importance.max : Importance.high,
+      priority: isDirectChat ? Priority.max : Priority.high,
       icon: '@mipmap/ic_launcher',
+      sound: isDirectChat
+          ? const RawResourceAndroidNotificationSound('message_tone')
+          : null,
+      playSound: true,
     );
 
-    const iosDetails = DarwinNotificationDetails(
+    final iosDetails = DarwinNotificationDetails(
       presentAlert: true,
       presentBadge: true,
       presentSound: true,
+      sound: isDirectChat ? 'message_tone.wav' : null,
     );
 
-    const notificationDetails = NotificationDetails(
+    final notificationDetails = NotificationDetails(
       android: androidDetails,
       iOS: iosDetails,
     );
@@ -305,8 +408,156 @@ class NotificationService {
       notification.title,
       notification.body,
       notificationDetails,
-      payload: message.data.toString(),
+      payload: jsonEncode(message.data),
     );
+  }
+
+  /// Show direct chat notification locally with custom message tone
+  Future<void> showDirectChatNotification({
+    required String title,
+    required String body,
+    required Map<String, dynamic> data,
+  }) async {
+    if (kIsWeb) return;
+    if (data['chatId'] != null && data['chatId'] == activeDirectChatId) {
+      return;
+    }
+
+    const androidDetails = AndroidNotificationDetails(
+      'community_chat_channel',
+      'Private Messages',
+      channelDescription: 'Notifications for private direct messages',
+      importance: Importance.max,
+      priority: Priority.max,
+      icon: '@mipmap/ic_launcher',
+      sound: RawResourceAndroidNotificationSound('message_tone'),
+      playSound: true,
+    );
+
+    const iosDetails = DarwinNotificationDetails(
+      presentAlert: true,
+      presentBadge: true,
+      presentSound: true,
+      sound: 'message_tone.wav',
+    );
+
+    final notificationDetails = NotificationDetails(
+      android: androidDetails,
+      iOS: iosDetails,
+    );
+
+    final notificationId =
+        DateTime.now().millisecondsSinceEpoch.remainder(100000);
+
+    final safePayload = jsonEncode(
+      data,
+      toEncodable: (obj) {
+        if (obj is Timestamp) return obj.toDate().toIso8601String();
+        if (obj is DateTime) return obj.toIso8601String();
+        return obj.toString();
+      },
+    );
+
+    await _localNotifications.show(
+      notificationId,
+      title,
+      body,
+      notificationDetails,
+      payload: safePayload,
+    );
+  }
+
+  Future<bool> _isCommunityNotificationEnabled(String uid) async {
+    try {
+      final doc =
+          await FirebaseFirestore.instance.collection('users').doc(uid).get();
+      final data = doc.data();
+      if (data == null) return true;
+      final pushEnabled = data['notificationsEnabled'] ?? true;
+      final communityEnabled = data['communityNotificationsEnabled'] ?? true;
+      return pushEnabled == true && communityEnabled == true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// Start real-time Firestore listener for incoming notifications targeting current user
+  void _startListeningToUserNotifications(String uid) {
+    _firestoreNotificationsSub?.cancel();
+    _seenNotificationIds.clear();
+    _initialLoadDone = false;
+
+    _firestoreNotificationsSub = FirebaseFirestore.instance
+        .collection('notifications')
+        .where('userId', isEqualTo: uid)
+        .snapshots()
+        .listen((snapshot) async {
+      // Wait for the first live server snapshot before treating additions as new,
+      // so cached + offline-queued notifications don't all fire at once on app open.
+      if (!_initialLoadDone) {
+        for (final doc in snapshot.docs) {
+          _seenNotificationIds.add(doc.id);
+        }
+        if (!snapshot.metadata.isFromCache) {
+          _initialLoadDone = true;
+        }
+        return;
+      }
+
+      for (final change in snapshot.docChanges) {
+        if (change.type == DocumentChangeType.added) {
+          final docId = change.doc.id;
+          if (_seenNotificationIds.contains(docId)) continue;
+          _seenNotificationIds.add(docId);
+
+          final data = change.doc.data();
+          if (data == null) continue;
+
+          final isRead = data['isRead'] == true;
+          if (isRead) continue;
+
+          final type = data['type']?.toString();
+          if (type == 'direct_chat') {
+            // Direct chat push notifications are delivered by Cloud Function FCM
+            // (onDirectMessageCreated) whether app is open or closed.
+            // Here we only mark incoming messages as delivered when online.
+            final chatId = data['chatId']?.toString();
+            final currentUid = FirebaseAuth.instance.currentUser?.uid;
+            if (chatId != null && chatId.isNotEmpty && currentUid != null) {
+              unawaited(
+                CommunityService().markIncomingChatDelivered(
+                  chatId: chatId,
+                  currentUid: currentUid,
+                ),
+              );
+            }
+          } else if (type == 'friend_request') {
+            // Friend request push notifications are delivered by Cloud Function FCM
+            // (onFriendRequestCreated) whether the app is open or closed.
+            // Mark any incoming chat delivered if chatId is present.
+            final chatId = data['chatId']?.toString();
+            final currentUid = FirebaseAuth.instance.currentUser?.uid;
+            if (chatId != null && chatId.isNotEmpty && currentUid != null) {
+              unawaited(
+                CommunityService().markIncomingChatDelivered(
+                  chatId: chatId,
+                  currentUid: currentUid,
+                ),
+              );
+            }
+          }
+        }
+      }
+    }, onError: (e) {
+      debugPrint('⚠️ Error listening to user notifications: $e');
+    });
+  }
+
+  void _stopListeningToUserNotifications() {
+    _firestoreNotificationsSub?.cancel();
+    _firestoreNotificationsSub = null;
+    _seenNotificationIds.clear();
+    _initialLoadDone = false;
   }
 
   /// Handle notification tap
@@ -323,6 +574,14 @@ class NotificationService {
   }
 
   void _routeFromPayload(String payload) {
+    try {
+      final decoded = jsonDecode(payload);
+      if (decoded is Map<String, dynamic>) {
+        _routeFromData(decoded);
+        return;
+      }
+    } catch (_) {}
+
     // Payload was stored as message.data.toString(), which is not ideal for parsing.
     // Try to recover simple key-value pairs.
     final Map<String, String> data = {};
@@ -371,6 +630,52 @@ class NotificationService {
               ExpensesListScreen(roomId: roomId, roomName: roomName),
         ),
       );
+      return;
+    }
+    if (type == 'direct_chat') {
+      final chatId = data['chatId']?.toString();
+      final senderUid = data['senderUid']?.toString() ?? '';
+      final senderName = data['senderName']?.toString() ?? 'Roomie';
+      final senderGender = data['senderGender']?.toString() ?? 'unspecified';
+      final senderAvatar = data['senderAvatar']?.toString();
+      final currentUid = FirebaseAuth.instance.currentUser?.uid ?? '';
+
+      if (chatId != null) {
+        nav.push(
+          MaterialPageRoute(
+            builder: (_) => DirectChatScreen(
+              chatId: chatId,
+              currentUid: currentUid,
+              otherUserName: senderName,
+              otherUserGender: senderGender,
+              otherUserAvatar: senderAvatar,
+              otherUid: senderUid,
+            ),
+          ),
+        );
+      }
+      return;
+    }
+    if (type == 'friend_request') {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        CommunityService()
+            .getOrCreateProfile(
+          uid: user.uid,
+          displayName: user.displayName ?? 'Roomie',
+          avatarUrl: user.photoURL,
+        )
+            .then((profile) {
+          nav.push(
+            MaterialPageRoute(
+              builder: (_) => CommunityHubScreen(
+                userProfile: profile,
+                initialTabIndex: 2,
+              ),
+            ),
+          );
+        });
+      }
       return;
     }
     // Default to dashboard
@@ -441,22 +746,43 @@ class NotificationService {
   /// Public helper to ensure token is saved after login
   Future<void> saveTokenForCurrentUser() => _saveTokenToFirestore();
 
-  /// Remove token when user logs out
+  /// Remove user token and room topic subscriptions on logout (call BEFORE FirebaseAuth.signOut).
+  /// Keeps `all_users` topic subscribed so admin broadcasts still reach this device.
   Future<void> removeToken() async {
-    final token = await _messaging.getToken();
-    if (token == null) return;
+    _stopListeningToUserNotifications();
+    activeDirectChatId = null;
 
-    final user = FirebaseAuth.instance.currentUser;
-    if (user == null) return;
+    try {
+      final user = FirebaseAuth.instance.currentUser;
+      if (user != null) {
+        // Unsubscribe from all room_<id> topics for this user
+        try {
+          final qs = await FirebaseFirestore.instance
+              .collection('rooms')
+              .where('members', arrayContains: user.uid)
+              .get();
+          for (final doc in qs.docs) {
+            unawaited(_messaging.unsubscribeFromTopic('room_${doc.id}'));
+          }
+        } catch (e) {
+          debugPrint('⚠️ Failed to unsubscribe room topics on logout: $e');
+        }
 
-    await FirebaseFirestore.instance
-        .collection('users')
-        .doc(user.uid)
-        .collection('tokens')
-        .doc(token)
-        .delete();
-
-    debugPrint('🗑️ FCM token removed');
+        // Delete device FCM token from users/{uid}/tokens/{token}
+        final token = await _messaging.getToken();
+        if (token != null && token.isNotEmpty) {
+          await FirebaseFirestore.instance
+              .collection('users')
+              .doc(user.uid)
+              .collection('tokens')
+              .doc(token)
+              .delete();
+          debugPrint('🗑️ FCM token removed for ${user.uid}');
+        }
+      }
+    } catch (e) {
+      debugPrint('⚠️ Failed to delete FCM token from Firestore: $e');
+    }
   }
 
   /// Subscribe to a room topic for room-wide notifications

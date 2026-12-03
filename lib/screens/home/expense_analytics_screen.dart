@@ -1,12 +1,16 @@
 // ignore_for_file: avoid_print
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:fl_chart/fl_chart.dart';
-import 'package:intl/intl.dart'; // Added for date formatting
+import 'package:intl/intl.dart';
 import '../../widgets/safe_web_image.dart';
 import '../../widgets/ad_banner_widget.dart';
-import '../../Models/room.dart';
-import '../../Models/expense.dart'; // Added for Expense model
+import '../../widgets/empty_state_illustration.dart';
+import '../../models/room.dart';
+import '../../models/expense.dart';
 import '../../services/firestore_service.dart';
+
+enum _AnalyticsMode { spender, consumer, category }
 
 class ExpenseAnalyticsScreen extends StatefulWidget {
   final Room room;
@@ -22,27 +26,28 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
   Map<String, Map<String, dynamic>> _memberProfiles = {};
   Map<String, double> _memberExpenses = {}; // Paid by member
   Map<String, double> _memberConsumed = {}; // Consumed by member
+  Map<String, double> _categoryExpenses = {}; // Spent by category
   double _totalExpenditure = 0.0;
   int _totalTransactions = 0;
   bool _isLoading = true;
   int _touchedIndex = -1;
-  bool _showBySpender = true; // Toggle state for breakdown
+  _AnalyticsMode _mode = _AnalyticsMode.spender;
 
   // Date filtering
   DateTime? _selectedMonth; // null = All Time
   List<DateTime> _availableMonths = [];
   List<Expense> _allExpenses = [];
+  StreamSubscription<List<Expense>>? _expensesSub;
 
-  // Color palette for charts
-  final List<Color> _chartColors = [
-    const Color(0xFF6366F1), // Indigo
-    const Color(0xFFEC4899), // Pink
-    const Color(0xFF8B5CF6), // Purple
-    const Color(0xFF10B981), // Green
-    const Color(0xFFF59E0B), // Amber
-    const Color(0xFF3B82F6), // Blue
-    const Color(0xFFEF4444), // Red
-    const Color(0xFF14B8A6), // Teal
+  final List<Color> _chartColors = const [
+    Color(0xFF6366F1), // Indigo
+    Color(0xFFEC4899), // Pink
+    Color(0xFF10B981), // Emerald
+    Color(0xFFF59E0B), // Amber
+    Color(0xFF3B82F6), // Blue
+    Color(0xFF8B5CF6), // Violet
+    Color(0xFFEF4444), // Red
+    Color(0xFF14B8A6), // Teal
   ];
 
   @override
@@ -51,36 +56,45 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
     _loadData();
   }
 
+  @override
+  void dispose() {
+    _expensesSub?.cancel();
+    super.dispose();
+  }
+
   Future<void> _loadData() async {
     try {
-      // Load member profiles
       final profiles = await _firestoreService.getUsersProfiles(
         widget.room.members,
       );
+      if (!mounted) return;
+      setState(() {
+        _memberProfiles = profiles;
+      });
 
-      // Load expenses
-      final expenses = await _firestoreService
-          .getExpenses(widget.room.id)
-          .first;
+      await _expensesSub?.cancel();
+      _expensesSub = _firestoreService.getExpenses(widget.room.id).listen(
+        (expenses) {
+          if (!mounted) return;
+          final Set<DateTime> months = {};
+          for (var e in expenses) {
+            months.add(DateTime(e.createdAt.year, e.createdAt.month));
+          }
+          final sortedMonths = months.toList()..sort((a, b) => b.compareTo(a));
 
-      final Set<DateTime> months = {};
-      for (var e in expenses) {
-        months.add(DateTime(e.createdAt.year, e.createdAt.month));
-      }
-      final sortedMonths = months.toList()..sort((a, b) => b.compareTo(a));
-
-      if (mounted) {
-        setState(() {
-          _memberProfiles = profiles;
-          _allExpenses = expenses;
-          _availableMonths = sortedMonths;
-          // select latest month by default if available, or keep null for all time
-          // User asked for "like January, February", so maybe defaulting to current/latest month is better UI?
-          // But "All Time" is a good default for analytics. I'll stick to All Time (null) for now or let user choose.
-          // _selectedMonth = sortedMonths.isNotEmpty ? sortedMonths.first : null;
-        });
-        _calculateStats();
-      }
+          setState(() {
+            _allExpenses = expenses;
+            _availableMonths = sortedMonths;
+          });
+          _calculateStats();
+        },
+        onError: (e) {
+          print('❌ Error streaming analytics data: $e');
+          if (mounted) {
+            setState(() => _isLoading = false);
+          }
+        },
+      );
     } catch (e) {
       print('❌ Error loading analytics data: $e');
       if (mounted) {
@@ -100,19 +114,21 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
               )
               .toList();
 
-    // Calculate totals by member (Spending)
     final Map<String, double> expensesByMember = {};
     final Map<String, double> consumedByMember = {};
+    final Map<String, double> byCategory = {};
 
     for (final expense in filteredExpenses) {
-      // Spending
-      String payerKey = expense.paidBy;
-      if (payerKey.startsWith('guest_')) {
-        payerKey = 'guests_aggregate';
-      }
-
-      expensesByMember[payerKey] =
-          (expensesByMember[payerKey] ?? 0.0) + expense.amount;
+      // Spending (multi-payer aware)
+      final payers = expense.effectivePayers();
+      payers.forEach((uid, paidAmt) {
+        String payerKey = uid;
+        if (payerKey.startsWith('guest_')) {
+          payerKey = 'guests_aggregate';
+        }
+        expensesByMember[payerKey] =
+            (expensesByMember[payerKey] ?? 0.0) + paidAmt;
+      });
 
       // Consumption
       if (expense.splits.isNotEmpty) {
@@ -125,6 +141,12 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
               (consumedByMember[consumerKey] ?? 0.0) + amount;
         });
       }
+
+      // Category
+      final catName = expense.category.trim().isEmpty
+          ? 'Other'
+          : expense.category.trim();
+      byCategory[catName] = (byCategory[catName] ?? 0.0) + expense.amount;
     }
 
     final total = filteredExpenses.fold<double>(
@@ -135,16 +157,37 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
     setState(() {
       _memberExpenses = expensesByMember;
       _memberConsumed = consumedByMember;
+      _categoryExpenses = byCategory;
       _totalExpenditure = total;
       _totalTransactions = filteredExpenses.length;
+      _touchedIndex = -1;
       _isLoading = false;
     });
+  }
+
+  Map<String, double> get _activeData {
+    switch (_mode) {
+      case _AnalyticsMode.spender:
+        return _memberExpenses;
+      case _AnalyticsMode.consumer:
+        return _memberConsumed;
+      case _AnalyticsMode.category:
+        return _categoryExpenses;
+    }
+  }
+
+  List<MapEntry<String, double>> get _sortedActiveEntries {
+    final entries = _activeData.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
+    return entries;
   }
 
   String _getMemberDisplayName(String uid) {
     if (uid == 'guests_aggregate') return 'Guests';
     final profile = _memberProfiles[uid];
-    if (profile == null) return 'Member ${uid.substring(0, 4)}';
+    if (profile == null) {
+      return 'Member ${uid.length >= 4 ? uid.substring(0, 4) : uid}';
+    }
 
     if (profile['displayName'] != null &&
         profile['displayName'].toString().isNotEmpty) {
@@ -153,106 +196,395 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
 
     if (profile['email'] != null) {
       final email = profile['email'].toString();
-      final username = email.split('@')[0];
-      return username;
+      return email.split('@')[0];
     }
 
-    return 'Member ${uid.substring(0, 4)}';
+    return 'Member ${uid.length >= 4 ? uid.substring(0, 4) : uid}';
   }
 
-  Color _getMemberColor(int index) {
+  String _getEntryLabel(String key) {
+    if (_mode == _AnalyticsMode.category) return key;
+    return _getMemberDisplayName(key);
+  }
+
+  Color _getEntryColor(String key, int index) {
+    if (_mode == _AnalyticsMode.category) {
+      return Color(ExpenseCategory.getCategory(key).colorValue);
+    }
     return _chartColors[index % _chartColors.length];
   }
 
-  List<PieChartSectionData> _getPieChartSections() {
+  String _formatAmount(double value) {
+    final formatter = NumberFormat('#,##0.##');
+    return '${widget.room.currency}${formatter.format(value)}';
+  }
+
+  String _formatAmountFull(double value) {
+    final formatter = NumberFormat('#,##0.00');
+    return '${widget.room.currency}${formatter.format(value)}';
+  }
+
+  List<PieChartSectionData> _getPieChartSections(
+    List<MapEntry<String, double>> sortedEntries,
+  ) {
     final sections = <PieChartSectionData>[];
-    int index = 0;
+    final total = _totalExpenditure > 0 ? _totalExpenditure : 1.0;
 
-    final dataToUse = _showBySpender ? _memberExpenses : _memberConsumed;
-
-    final sortedEntries = dataToUse.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
-    // Use total expenditure for spending, but total consumption for consumer view?
-    // In a closed system, they should be the same.
-    final total = _totalExpenditure;
-
-    for (final entry in sortedEntries) {
+    for (var index = 0; index < sortedEntries.length; index++) {
+      final entry = sortedEntries[index];
       final percentage = (entry.value / total) * 100;
       final isTouched = index == _touchedIndex;
-      final radius = isTouched ? 110.0 : 100.0;
-      final fontSize = isTouched ? 18.0 : 14.0;
+      final color = _getEntryColor(entry.key, index);
 
       sections.add(
         PieChartSectionData(
-          color: _getMemberColor(index),
+          color: color,
           value: entry.value,
-          title: '${percentage.toStringAsFixed(1)}%',
-          radius: radius,
+          title: percentage >= 6 ? '${percentage.toStringAsFixed(0)}%' : '',
+          radius: isTouched ? 50.0 : 42.0,
           titleStyle: TextStyle(
-            fontSize: fontSize,
-            fontWeight: FontWeight.bold,
+            fontSize: isTouched ? 14.0 : 12.0,
+            fontWeight: FontWeight.w700,
             color: Colors.white,
-            shadows: const [Shadow(color: Colors.black26, blurRadius: 2)],
+            shadows: const [Shadow(color: Colors.black26, blurRadius: 3)],
           ),
         ),
       );
-      index++;
     }
-
     return sections;
   }
 
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      backgroundColor: const Color(0xFFF6F7FB),
       appBar: AppBar(
-        title: const Text('Expense Analytics'),
-        elevation: 0,
-        backgroundColor: Colors.transparent,
-      ),
-      body: Container(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [
-              Theme.of(context).colorScheme.primary.withValues(alpha: 0.05),
-              Theme.of(context).colorScheme.secondary.withValues(alpha: 0.05),
-            ],
+        title: const Text(
+          'Expense Analytics',
+          style: TextStyle(
+            fontWeight: FontWeight.w700,
+            fontSize: 19,
+            color: Color(0xFF0F172A),
           ),
         ),
-        child: _isLoading
-            ? const Center(child: CircularProgressIndicator())
-            : ListView(
-                padding: const EdgeInsets.all(20),
+        centerTitle: false,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        backgroundColor: const Color(0xFFF6F7FB),
+        foregroundColor: const Color(0xFF0F172A),
+      ),
+      body: _isLoading
+          ? const Center(child: CircularProgressIndicator())
+          : ListView(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 36),
+              children: [
+                _buildMonthSelector(),
+                if (_availableMonths.isNotEmpty) const SizedBox(height: 14),
+                _buildTotalSummaryCard(),
+                const SizedBox(height: 18),
+                _buildToggleButtons(),
+                const SizedBox(height: 18),
+                _buildPieChartCard(),
+                const SizedBox(height: 18),
+                _buildDetailedList(),
+              ],
+            ),
+    );
+  }
+
+  Widget _buildMonthSelector() {
+    if (_availableMonths.isEmpty) return const SizedBox.shrink();
+
+    return SizedBox(
+      height: 40,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          _buildFilterPill(
+            label: 'All Time',
+            isSelected: _selectedMonth == null,
+            onTap: () {
+              if (_selectedMonth != null) {
+                setState(() => _selectedMonth = null);
+                _calculateStats();
+              }
+            },
+          ),
+          ..._availableMonths.map((date) {
+            final label = DateFormat('MMM yyyy').format(date);
+            final isSelected =
+                _selectedMonth != null &&
+                _selectedMonth!.year == date.year &&
+                _selectedMonth!.month == date.month;
+            return _buildFilterPill(
+              label: label,
+              isSelected: isSelected,
+              onTap: () {
+                setState(() {
+                  _selectedMonth = isSelected ? null : date;
+                });
+                _calculateStats();
+              },
+            );
+          }),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildFilterPill({
+    required String label,
+    required bool isSelected,
+    required VoidCallback onTap,
+  }) {
+    final primary = Theme.of(context).colorScheme.primary;
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
+      child: Material(
+        color: isSelected ? primary : Colors.white,
+        borderRadius: BorderRadius.circular(20),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(20),
+          onTap: onTap,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: isSelected ? primary : const Color(0xFFE2E8F0),
+              ),
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (isSelected) ...[
+                  const Icon(
+                    Icons.check_rounded,
+                    size: 15,
+                    color: Colors.white,
+                  ),
+                  const SizedBox(width: 5),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                    color: isSelected ? Colors.white : const Color(0xFF475569),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTotalSummaryCard() {
+    final memberCount = _memberExpenses.length;
+    final avgPerTxn = _totalTransactions > 0
+        ? _totalExpenditure / _totalTransactions
+        : 0.0;
+    final periodLabel = _selectedMonth == null
+        ? 'All Time'
+        : DateFormat('MMMM yyyy').format(_selectedMonth!);
+
+    return Container(
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [Color(0xFF5B5FE8), Color(0xFF7C3AED)],
+        ),
+        borderRadius: BorderRadius.circular(24),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF5B5FE8).withValues(alpha: 0.28),
+            blurRadius: 20,
+            offset: const Offset(0, 10),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(24),
+        child: Stack(
+          children: [
+            Positioned(
+              right: -24,
+              top: -24,
+              child: Container(
+                width: 120,
+                height: 120,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.08),
+                ),
+              ),
+            ),
+            Positioned(
+              left: -30,
+              bottom: -36,
+              child: Container(
+                width: 110,
+                height: 110,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Colors.white.withValues(alpha: 0.06),
+                ),
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Month Selector
-                  _buildMonthSelector(),
-
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.16),
+                          borderRadius: BorderRadius.circular(20),
+                        ),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            const Icon(
+                              Icons.calendar_today_rounded,
+                              size: 12,
+                              color: Colors.white,
+                            ),
+                            const SizedBox(width: 5),
+                            Text(
+                              periodLabel,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      const Spacer(),
+                      Container(
+                        width: 36,
+                        height: 36,
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.18),
+                          borderRadius: BorderRadius.circular(11),
+                        ),
+                        child: const Icon(
+                          Icons.insights_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                      ),
+                    ],
+                  ),
                   const SizedBox(height: 16),
-
-                  // Total Summary Card
-                  _buildTotalSummaryCard(),
-
-                  const SizedBox(height: 24),
-
-                  // Global Toggle
-                  _buildToggleButtons(),
-
-                  const SizedBox(height: 24),
-
-                  // Pie Chart Card (Spending)
-                  _buildPieChartCard(),
-
-                  const SizedBox(height: 24),
-
-                  // Detailed List (Toggleable)
-                  _buildDetailedList(),
-
-                  const SizedBox(height: 40),
+                  const Text(
+                    'Total Expenditure',
+                    style: TextStyle(
+                      color: Colors.white70,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    _formatAmountFull(_totalExpenditure),
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 34,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: -0.5,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildHeroStat(
+                          icon: Icons.receipt_long_rounded,
+                          label: _totalTransactions == 1 ? 'Txn' : 'Txns',
+                          value: '$_totalTransactions',
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _buildHeroStat(
+                          icon: Icons.group_rounded,
+                          label: memberCount == 1 ? 'Member' : 'Members',
+                          value: '$memberCount',
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: _buildHeroStat(
+                          icon: Icons.trending_up_rounded,
+                          label: 'Avg / Txn',
+                          value: _formatAmount(avgPerTxn),
+                        ),
+                      ),
+                    ],
+                  ),
                 ],
               ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHeroStat({
+    required IconData icon,
+    required String label,
+    required String value,
+  }) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.14),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icon, size: 12, color: Colors.white70),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    color: Colors.white70,
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 3),
+          Text(
+            value,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              color: Colors.white,
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -261,10 +593,11 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
     return Container(
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(12),
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
+            color: Colors.black.withValues(alpha: 0.03),
             blurRadius: 10,
             offset: const Offset(0, 4),
           ),
@@ -273,123 +606,114 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
       padding: const EdgeInsets.all(4),
       child: Row(
         children: [
-          Expanded(
-            child: GestureDetector(
-              onTap: () => setState(() => _showBySpender = true),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  color: _showBySpender
-                      ? Theme.of(context).colorScheme.primary
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  'By Spender',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: _showBySpender ? Colors.white : Colors.grey[600],
-                  ),
-                ),
-              ),
-            ),
+          _buildSegmentTab(
+            mode: _AnalyticsMode.spender,
+            icon: Icons.payments_outlined,
+            label: 'Spender',
+            activeColor: const Color(0xFF5B5FE8),
           ),
-          Expanded(
-            child: GestureDetector(
-              onTap: () => setState(() => _showBySpender = false),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 12),
-                decoration: BoxDecoration(
-                  color: !_showBySpender
-                      ? Theme.of(context).colorScheme.secondary
-                      : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8),
-                ),
-                alignment: Alignment.center,
-                child: Text(
-                  'By Consumer',
-                  style: TextStyle(
-                    fontWeight: FontWeight.w600,
-                    color: !_showBySpender ? Colors.white : Colors.grey[600],
-                  ),
-                ),
-              ),
-            ),
+          _buildSegmentTab(
+            mode: _AnalyticsMode.consumer,
+            icon: Icons.pie_chart_outline_rounded,
+            label: 'Consumer',
+            activeColor: const Color(0xFF7C3AED),
+          ),
+          _buildSegmentTab(
+            mode: _AnalyticsMode.category,
+            icon: Icons.category_outlined,
+            label: 'Category',
+            activeColor: const Color(0xFF0EA5E9),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildTotalSummaryCard() {
-    return Container(
-      padding: const EdgeInsets.all(24),
-      decoration: BoxDecoration(
-        gradient: LinearGradient(
-          colors: [
-            Theme.of(context).colorScheme.primary,
-            Theme.of(context).colorScheme.secondary,
-          ],
+  Widget _buildSegmentTab({
+    required _AnalyticsMode mode,
+    required IconData icon,
+    required String label,
+    required Color activeColor,
+  }) {
+    final isActive = _mode == mode;
+    return Expanded(
+      child: GestureDetector(
+        onTap: () {
+          if (_mode != mode) {
+            setState(() {
+              _mode = mode;
+              _touchedIndex = -1;
+            });
+          }
+        },
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 200),
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          decoration: BoxDecoration(
+            color: isActive ? activeColor : Colors.transparent,
+            borderRadius: BorderRadius.circular(12),
+          ),
+          child: Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(
+                icon,
+                size: 16,
+                color: isActive ? Colors.white : const Color(0xFF64748B),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: isActive ? Colors.white : const Color(0xFF64748B),
+                ),
+              ),
+            ],
+          ),
         ),
-        borderRadius: BorderRadius.circular(20),
-        boxShadow: [
-          BoxShadow(
-            color: Theme.of(context).colorScheme.primary.withValues(alpha: 0.3),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
-          ),
-        ],
-      ),
-      child: Column(
-        children: [
-          const Icon(Icons.analytics_rounded, color: Colors.white, size: 48),
-          const SizedBox(height: 16),
-          const Text(
-            'Total Expenditure',
-            style: TextStyle(color: Colors.white70, fontSize: 16),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            '${widget.room.currency}${_totalExpenditure.toStringAsFixed(2)}',
-            style: const TextStyle(
-              color: Colors.white,
-              fontSize: 36,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-          const SizedBox(height: 16),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-            decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.2),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Text(
-              '$_totalTransactions transactions • ${_memberExpenses.length} members',
-              style: const TextStyle(color: Colors.white, fontSize: 14),
-            ),
-          ),
-        ],
       ),
     );
   }
 
   Widget _buildPieChartCard() {
-    final dataToUse = _showBySpender ? _memberExpenses : _memberConsumed;
-    if (dataToUse.isEmpty) {
+    final sortedEntries = _sortedActiveEntries;
+    if (sortedEntries.isEmpty) {
       return _buildEmptyState();
     }
+
+    final title = switch (_mode) {
+      _AnalyticsMode.spender => 'Spending Distribution',
+      _AnalyticsMode.consumer => 'Consumption Distribution',
+      _AnalyticsMode.category => 'Category Distribution',
+    };
+
+    final accentColor = switch (_mode) {
+      _AnalyticsMode.spender => const Color(0xFF5B5FE8),
+      _AnalyticsMode.consumer => const Color(0xFF7C3AED),
+      _AnalyticsMode.category => const Color(0xFF0EA5E9),
+    };
+
+    final hasTouched =
+        _touchedIndex >= 0 && _touchedIndex < sortedEntries.length;
+    final centerTitle = hasTouched
+        ? _getEntryLabel(sortedEntries[_touchedIndex].key)
+        : 'Total';
+    final centerAmount = hasTouched
+        ? _formatAmount(sortedEntries[_touchedIndex].value)
+        : _formatAmount(_totalExpenditure);
 
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
             offset: const Offset(0, 4),
           ),
         ],
@@ -399,97 +723,168 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
         children: [
           Row(
             children: [
-              Icon(
-                Icons.pie_chart_rounded,
-                color: _showBySpender
-                    ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).colorScheme.secondary,
-                size: 24,
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.donut_large_rounded,
+                  color: accentColor,
+                  size: 20,
+                ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 17,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF0F172A),
+                  ),
+                ),
+              ),
               Text(
-                _showBySpender
-                    ? 'Spending Distribution'
-                    : 'Consumption Distribution',
-                style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+                'Tap slice',
+                style: TextStyle(
+                  fontSize: 11.5,
+                  color: Colors.grey[500],
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 24),
+          const SizedBox(height: 18),
           SizedBox(
-            height: 250,
-            child: PieChart(
-              PieChartData(
-                pieTouchData: PieTouchData(
-                  touchCallback: (FlTouchEvent event, pieTouchResponse) {
-                    setState(() {
-                      if (!event.isInterestedForInteractions ||
-                          pieTouchResponse == null ||
-                          pieTouchResponse.touchedSection == null) {
-                        _touchedIndex = -1;
-                        return;
-                      }
-                      _touchedIndex =
-                          pieTouchResponse.touchedSection!.touchedSectionIndex;
-                    });
-                  },
+            height: 220,
+            child: Stack(
+              alignment: Alignment.center,
+              children: [
+                PieChart(
+                  PieChartData(
+                    pieTouchData: PieTouchData(
+                      touchCallback: (FlTouchEvent event, pieTouchResponse) {
+                        setState(() {
+                          if (!event.isInterestedForInteractions ||
+                              pieTouchResponse == null ||
+                              pieTouchResponse.touchedSection == null) {
+                            return;
+                          }
+                          _touchedIndex = pieTouchResponse
+                              .touchedSection!
+                              .touchedSectionIndex;
+                        });
+                      },
+                    ),
+                    sectionsSpace: 3,
+                    centerSpaceRadius: 62,
+                    sections: _getPieChartSections(sortedEntries),
+                  ),
                 ),
-                sectionsSpace: 2,
-                centerSpaceRadius: 40,
-                sections: _getPieChartSections(),
-              ),
+                SizedBox(
+                  width: 110,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        centerTitle,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.grey[600],
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        centerAmount,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
           ),
-          const SizedBox(height: 20),
-          _buildLegend(),
+          const SizedBox(height: 18),
+          _buildLegend(sortedEntries),
         ],
       ),
     );
   }
 
-  Widget _buildLegend() {
-    final dataToUse = _showBySpender ? _memberExpenses : _memberConsumed;
-
-    final sortedEntries = dataToUse.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
-
+  Widget _buildLegend(List<MapEntry<String, double>> sortedEntries) {
     return Wrap(
-      spacing: 12,
+      spacing: 8,
       runSpacing: 8,
       children: sortedEntries.asMap().entries.map((entry) {
         final index = entry.key;
-        final memberEntry = entry.value;
-        final memberName = _getMemberDisplayName(memberEntry.key);
-        final color = _getMemberColor(index);
+        final item = entry.value;
+        final label = _getEntryLabel(item.key);
+        final color = _getEntryColor(item.key, index);
+        final isSelected = index == _touchedIndex;
+        final emoji = _mode == _AnalyticsMode.category
+            ? ExpenseCategory.getCategory(item.key).icon
+            : null;
 
-        return Container(
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-          decoration: BoxDecoration(
-            color: color.withValues(alpha: 0.1),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: color.withValues(alpha: 0.3)),
-          ),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Container(
-                width: 12,
-                height: 12,
-                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+        return GestureDetector(
+          onTap: () {
+            setState(() {
+              _touchedIndex = isSelected ? -1 : index;
+            });
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 6),
+            decoration: BoxDecoration(
+              color: isSelected
+                  ? color.withValues(alpha: 0.16)
+                  : color.withValues(alpha: 0.08),
+              borderRadius: BorderRadius.circular(20),
+              border: Border.all(
+                color: isSelected ? color : color.withValues(alpha: 0.25),
+                width: isSelected ? 1.5 : 1,
               ),
-              const SizedBox(width: 6),
-              Text(
-                memberName,
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: color,
+            ),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (emoji != null) ...[
+                  Text(emoji, style: const TextStyle(fontSize: 13)),
+                  const SizedBox(width: 5),
+                ] else ...[
+                  Container(
+                    width: 9,
+                    height: 9,
+                    decoration: BoxDecoration(
+                      color: color,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                ],
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         );
       }).toList(),
@@ -497,24 +892,39 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
   }
 
   Widget _buildDetailedList() {
-    final dataToUse = _showBySpender ? _memberExpenses : _memberConsumed;
-
-    if (dataToUse.isEmpty) {
+    final sortedEntries = _sortedActiveEntries;
+    if (sortedEntries.isEmpty) {
       return const SizedBox.shrink();
     }
 
-    final sortedEntries = dataToUse.entries.toList()
-      ..sort((a, b) => b.value.compareTo(a.value));
+    final headerTitle = switch (_mode) {
+      _AnalyticsMode.spender => 'Spender Breakdown',
+      _AnalyticsMode.consumer => 'Consumer Breakdown',
+      _AnalyticsMode.category => 'Category Breakdown',
+    };
+
+    final topBadgeLabel = switch (_mode) {
+      _AnalyticsMode.spender => 'Top Spender',
+      _AnalyticsMode.consumer => 'Top Consumer',
+      _AnalyticsMode.category => 'Top Category',
+    };
+
+    final accentColor = switch (_mode) {
+      _AnalyticsMode.spender => const Color(0xFF5B5FE8),
+      _AnalyticsMode.consumer => const Color(0xFF7C3AED),
+      _AnalyticsMode.category => const Color(0xFF0EA5E9),
+    };
 
     return Container(
       padding: const EdgeInsets.all(20),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
+            color: Colors.black.withValues(alpha: 0.04),
+            blurRadius: 12,
             offset: const Offset(0, 4),
           ),
         ],
@@ -522,155 +932,125 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // Header Row with Title
           Row(
             children: [
-              Icon(
-                Icons.list_alt_rounded,
-                color: _showBySpender
-                    ? Theme.of(context).colorScheme.primary
-                    : Theme.of(context).colorScheme.secondary,
-                size: 24,
+              Container(
+                width: 34,
+                height: 34,
+                decoration: BoxDecoration(
+                  color: accentColor.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(
+                  Icons.leaderboard_rounded,
+                  color: accentColor,
+                  size: 20,
+                ),
               ),
-              const SizedBox(width: 12),
+              const SizedBox(width: 10),
               Text(
-                _showBySpender ? 'Spender Breakdown' : 'Consumer Breakdown',
+                headerTitle,
                 style: const TextStyle(
-                  fontSize: 18,
-                  fontWeight: FontWeight.bold,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F172A),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 24),
-
-          if (sortedEntries.isEmpty)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(20.0),
-                child: Text('No data for this view'),
-              ),
-            ),
-
+          const SizedBox(height: 18),
           ...sortedEntries.asMap().entries.expand((entry) {
             final index = entry.key;
-            final memberEntry = entry.value;
-            final memberName = _getMemberDisplayName(memberEntry.key);
-            final profile = _memberProfiles[memberEntry.key];
-            final photoUrl = profile?['photoUrl'] as String?;
-            final amount = memberEntry.value;
-            // For percentage, Spender view uses Total Expenditure.
-            // Consumer view SHOULD also likely use Total Expenditure for context,
-            // assuming total consumption == total expenditure (which it should in a zero-sum system).
-            final percentage = (amount / _totalExpenditure) * 100;
-            final color = _getMemberColor(index);
+            final item = entry.value;
+            final label = _getEntryLabel(item.key);
+            final amount = item.value;
+            final total = _totalExpenditure > 0 ? _totalExpenditure : 1.0;
+            final percentage = (amount / total) * 100;
+            final color = _getEntryColor(item.key, index);
 
             final row = Column(
               children: [
-                if (index > 0) const Divider(height: 24),
+                if (index > 0)
+                  Divider(height: 22, color: Colors.grey.withValues(alpha: 0.14)),
                 Row(
                   children: [
-                    // Rank Badge
+                    // Rank pill
                     Container(
-                      width: 32,
-                      height: 32,
+                      width: 26,
+                      height: 26,
                       decoration: BoxDecoration(
                         color: index == 0
-                            ? Colors.amber
-                            : color.withValues(alpha: 0.2),
-                        shape: BoxShape.circle,
+                            ? const Color(0xFFF59E0B)
+                            : color.withValues(alpha: 0.14),
+                        borderRadius: BorderRadius.circular(8),
                       ),
                       child: Center(
                         child: Text(
                           '${index + 1}',
                           style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 14,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 12,
                             color: index == 0 ? Colors.white : color,
                           ),
                         ),
                       ),
                     ),
+                    const SizedBox(width: 10),
+
+                    // Avatar or Category Emoji Badge
+                    if (_mode == _AnalyticsMode.category)
+                      Container(
+                        width: 42,
+                        height: 42,
+                        alignment: Alignment.center,
+                        decoration: BoxDecoration(
+                          color: color.withValues(alpha: 0.14),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: Text(
+                          ExpenseCategory.getCategory(item.key).icon,
+                          style: const TextStyle(fontSize: 20),
+                        ),
+                      )
+                    else
+                      _buildMemberAvatar(item.key, label, color),
                     const SizedBox(width: 12),
 
-                    // Avatar
-                    CircleAvatar(
-                      radius: 24,
-                      backgroundColor: memberEntry.key == 'guests_aggregate'
-                          ? Colors.orange.withValues(alpha: 0.1)
-                          : photoUrl != null
-                          ? Colors.transparent
-                          : color.withValues(alpha: 0.1),
-                      child: memberEntry.key == 'guests_aggregate'
-                          ? const Icon(Icons.people, color: Colors.orange)
-                          : photoUrl != null
-                          ? ClipOval(
-                              child: SafeWebImage(
-                                photoUrl,
-                                width: 48,
-                                height: 48,
-                                fit: BoxFit.cover,
-                                errorBuilder: (context, error, stackTrace) {
-                                  return Center(
-                                    child: Text(
-                                      memberName.substring(0, 1).toUpperCase(),
-                                      style: TextStyle(
-                                        fontWeight: FontWeight.bold,
-                                        fontSize: 16,
-                                        color: color,
-                                      ),
-                                    ),
-                                  );
-                                },
-                              ),
-                            )
-                          : Text(
-                              memberName.substring(0, 1).toUpperCase(),
-                              style: TextStyle(
-                                fontWeight: FontWeight.bold,
-                                fontSize: 16,
-                                color: color,
-                              ),
-                            ),
-                    ),
-                    const SizedBox(width: 12),
-
-                    // Name and percentage
+                    // Name + progress bar
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            memberName,
+                            label,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
                             style: const TextStyle(
                               fontWeight: FontWeight.w600,
-                              fontSize: 16,
+                              fontSize: 15,
+                              color: Color(0xFF0F172A),
                             ),
                           ),
-                          const SizedBox(height: 4),
+                          const SizedBox(height: 6),
                           Row(
                             children: [
                               Expanded(
                                 child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(4),
+                                  borderRadius: BorderRadius.circular(6),
                                   child: LinearProgressIndicator(
-                                    value: percentage / 100 > 1.0
-                                        ? 1.0
-                                        : percentage / 100,
-                                    backgroundColor: Colors.grey.withValues(
-                                      alpha: 0.2,
-                                    ),
+                                    value: (percentage / 100).clamp(0.0, 1.0),
+                                    backgroundColor: const Color(0xFFF1F5F9),
                                     valueColor: AlwaysStoppedAnimation(color),
-                                    minHeight: 6,
+                                    minHeight: 7,
                                   ),
                                 ),
                               ),
                               const SizedBox(width: 8),
                               Text(
                                 '${percentage.toStringAsFixed(1)}%',
-                                style: TextStyle(
+                                style: const TextStyle(
                                   fontSize: 12,
-                                  color: Colors.grey[600],
+                                  color: Color(0xFF64748B),
                                   fontWeight: FontWeight.w600,
                                 ),
                               ),
@@ -681,15 +1061,15 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
                     ),
                     const SizedBox(width: 12),
 
-                    // Amount
+                    // Amount + Top badge
                     Column(
                       crossAxisAlignment: CrossAxisAlignment.end,
                       children: [
                         Text(
-                          '${widget.room.currency}${amount.toStringAsFixed(2)}',
+                          _formatAmountFull(amount),
                           style: TextStyle(
-                            fontWeight: FontWeight.bold,
-                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            fontSize: 15,
                             color: color,
                           ),
                         ),
@@ -701,15 +1081,15 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
                               vertical: 2,
                             ),
                             decoration: BoxDecoration(
-                              color: Colors.amber,
+                              color: const Color(0xFFFEF3C7),
                               borderRadius: BorderRadius.circular(8),
                             ),
                             child: Text(
-                              _showBySpender ? 'Top Spender' : 'Top Consumer',
+                              topBadgeLabel,
                               style: const TextStyle(
                                 fontSize: 10,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
+                                fontWeight: FontWeight.w700,
+                                color: Color(0xFFB45309),
                               ),
                             ),
                           ),
@@ -731,41 +1111,94 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
     );
   }
 
+  Widget _buildMemberAvatar(String uid, String memberName, Color color) {
+    final profile = _memberProfiles[uid];
+    final photoUrl = profile?['photoUrl'] as String?;
+
+    return CircleAvatar(
+      radius: 21,
+      backgroundColor: uid == 'guests_aggregate'
+          ? Colors.orange.withValues(alpha: 0.12)
+          : photoUrl != null
+          ? Colors.transparent
+          : color.withValues(alpha: 0.14),
+      child: uid == 'guests_aggregate'
+          ? const Icon(Icons.people_rounded, color: Colors.orange, size: 20)
+          : photoUrl != null
+          ? ClipOval(
+              child: SafeWebImage(
+                photoUrl,
+                width: 42,
+                height: 42,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) {
+                  return Center(
+                    child: Text(
+                      memberName.isNotEmpty
+                          ? memberName.substring(0, 1).toUpperCase()
+                          : '?',
+                      style: TextStyle(
+                        fontWeight: FontWeight.bold,
+                        fontSize: 15,
+                        color: color,
+                      ),
+                    ),
+                  );
+                },
+              ),
+            )
+          : Text(
+              memberName.isNotEmpty
+                  ? memberName.substring(0, 1).toUpperCase()
+                  : '?',
+              style: TextStyle(
+                fontWeight: FontWeight.bold,
+                fontSize: 15,
+                color: color,
+              ),
+            ),
+    );
+  }
+
   Widget _buildSponsoredMemberAdRow() {
     return Column(
       children: [
-        const Divider(height: 24),
+        Divider(height: 24, color: Colors.grey.withValues(alpha: 0.14)),
         Row(
           children: [
             Container(
-              width: 32,
-              height: 32,
+              width: 28,
+              height: 28,
               decoration: BoxDecoration(
-                color: Colors.orange.withValues(alpha: 0.2),
-                shape: BoxShape.circle,
+                color: Colors.orange.withValues(alpha: 0.15),
+                borderRadius: BorderRadius.circular(8),
               ),
               child: const Center(
                 child: Icon(
                   Icons.campaign_rounded,
-                  size: 16,
+                  size: 15,
                   color: Colors.orange,
                 ),
               ),
             ),
-            const SizedBox(width: 12),
+            const SizedBox(width: 10),
             const Text(
               'Sponsored',
-              style: TextStyle(fontWeight: FontWeight.w600, fontSize: 16),
+              style: TextStyle(
+                fontWeight: FontWeight.w600,
+                fontSize: 14,
+                color: Color(0xFF475569),
+              ),
             ),
           ],
         ),
         const SizedBox(height: 10),
-        SizedBox(
+        const SizedBox(
           width: double.infinity,
           child: FittedBox(
             fit: BoxFit.scaleDown,
             alignment: Alignment.centerLeft,
-            child: const AdBannerWidget(),
+            child: AdBannerWidget(),
           ),
         ),
       ],
@@ -774,111 +1207,33 @@ class _ExpenseAnalyticsScreenState extends State<ExpenseAnalyticsScreen> {
 
   Widget _buildEmptyState() {
     return Container(
-      padding: const EdgeInsets.all(40),
+      padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        boxShadow: [
-          BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          ),
-        ],
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Column(
         children: [
-          Icon(Icons.insert_chart_outlined, size: 80, color: Colors.grey[300]),
-          const SizedBox(height: 16),
-          Text(
+          const EmptyStateIllustration(
+            kind: EmptyStateKind.expenses,
+            size: 120,
+          ),
+          const SizedBox(height: 14),
+          const Text(
             'No Expenses Yet',
             style: TextStyle(
               fontSize: 18,
-              fontWeight: FontWeight.bold,
-              color: Colors.grey[600],
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF0F172A),
             ),
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 6),
           Text(
-            'Add expenses to see analytics',
-            style: TextStyle(fontSize: 14, color: Colors.grey[500]),
+            'Add expenses to see spending, consumption, and category insights.',
+            textAlign: TextAlign.center,
+            style: TextStyle(fontSize: 13.5, color: Colors.grey[600]),
           ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildMonthSelector() {
-    if (_availableMonths.isEmpty) return const SizedBox.shrink();
-
-    return SizedBox(
-      height: 48,
-      child: ListView(
-        scrollDirection: Axis.horizontal,
-        children: [
-          // All Time
-          Padding(
-            padding: const EdgeInsets.only(right: 8),
-            child: ChoiceChip(
-              label: const Text('All Time'),
-              selected: _selectedMonth == null,
-              onSelected: (selected) {
-                if (selected && _selectedMonth != null) {
-                  setState(() => _selectedMonth = null);
-                  _calculateStats();
-                }
-              },
-              side: BorderSide.none,
-              backgroundColor: Colors.white,
-              selectedColor: Theme.of(
-                context,
-              ).colorScheme.primary.withValues(alpha: 0.2),
-              labelStyle: TextStyle(
-                color: _selectedMonth == null
-                    ? Theme.of(context).colorScheme.primary
-                    : Colors.grey[600],
-                fontWeight: _selectedMonth == null
-                    ? FontWeight.bold
-                    : FontWeight.normal,
-              ),
-            ),
-          ),
-          // Months
-          ..._availableMonths.map((date) {
-            final label = DateFormat('MMMM yyyy').format(date);
-            final isSelected =
-                _selectedMonth != null &&
-                _selectedMonth!.year == date.year &&
-                _selectedMonth!.month == date.month;
-
-            return Padding(
-              padding: const EdgeInsets.only(right: 8),
-              child: ChoiceChip(
-                label: Text(label),
-                selected: isSelected,
-                onSelected: (selected) {
-                  if (selected) {
-                    setState(() => _selectedMonth = date);
-                    _calculateStats();
-                  } else {
-                    setState(() => _selectedMonth = null);
-                    _calculateStats();
-                  }
-                },
-                side: BorderSide.none,
-                backgroundColor: Colors.white,
-                selectedColor: Theme.of(
-                  context,
-                ).colorScheme.primary.withValues(alpha: 0.2),
-                labelStyle: TextStyle(
-                  color: isSelected
-                      ? Theme.of(context).colorScheme.primary
-                      : Colors.grey[600],
-                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
-                ),
-              ),
-            );
-          }),
         ],
       ),
     );

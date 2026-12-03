@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import '../../services/firestore_service.dart';
+import '../../widgets/empty_state_illustration.dart';
+import '../../widgets/safe_web_image.dart';
 
 class PaymentHistoryScreen extends StatelessWidget {
   final String roomId;
@@ -13,7 +15,7 @@ class PaymentHistoryScreen extends StatelessWidget {
     final firestoreService = FirestoreService();
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Payment History'), elevation: 0),
+      appBar: AppBar(title: const Text('Cash / UPI Payments'), elevation: 0),
       body: StreamBuilder<List<Map<String, dynamic>>>(
         stream: firestoreService.paymentsForRoom(roomId),
         builder: (context, snapshot) {
@@ -34,10 +36,9 @@ class PaymentHistoryScreen extends StatelessWidget {
                 child: Column(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [
-                    Icon(
-                      Icons.payments_outlined,
-                      size: 80,
-                      color: Colors.grey[300],
+                    const EmptyStateIllustration(
+                      kind: EmptyStateKind.expenses,
+                      size: 132,
                     ),
                     const SizedBox(height: 16),
                     Text(
@@ -218,11 +219,91 @@ class PaymentHistoryScreen extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (payment['proofUrl'] != null &&
+                    payment['proofUrl'].toString().isNotEmpty) ...[
+                  const SizedBox(height: 10),
+                  InkWell(
+                    borderRadius: BorderRadius.circular(10),
+                    onTap: () => _showProofDialog(
+                      context,
+                      payment['proofUrl'].toString(),
+                    ),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFEEF2FF),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFC7D2FE)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(
+                            Icons.receipt_long_rounded,
+                            size: 16,
+                            color: Theme.of(context).colorScheme.primary,
+                          ),
+                          const SizedBox(width: 6),
+                          Text(
+                            'View Payment Proof',
+                            style: TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w600,
+                              color: Theme.of(context).colorScheme.primary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
               ],
             ),
           ),
         );
       },
+    );
+  }
+
+  void _showProofDialog(BuildContext context, String url) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        backgroundColor: Colors.black,
+        insetPadding: const EdgeInsets.all(16),
+        child: Stack(
+          children: [
+            InteractiveViewer(
+              child: SafeWebImage(
+                url,
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => const Padding(
+                  padding: EdgeInsets.all(32),
+                  child: Icon(
+                    Icons.broken_image_outlined,
+                    color: Colors.white54,
+                    size: 48,
+                  ),
+                ),
+              ),
+            ),
+            Positioned(
+              right: 8,
+              top: 8,
+              child: IconButton(
+                onPressed: () => Navigator.pop(ctx),
+                icon: const Icon(Icons.close_rounded, color: Colors.white),
+                style: IconButton.styleFrom(
+                  backgroundColor: Colors.black54,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 

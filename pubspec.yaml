@@ -1,7 +1,7 @@
 name: one_room
 description: "A new Flutter project."
 publish_to: 'none'
-version: 1.0.0+7
+version: 2.1.0+13
 
 environment:
   sdk: ^3.9.0
@@ -56,7 +56,12 @@ dependencies:
   chewie: ^1.13.0
   firebase_remote_config: ^5.5.0
   flutter_dynamic_icon_plus: ^1.4.0
-
+  shared_preferences: ^2.5.6
+  geolocator: ^14.0.2
+  geocoding: ^5.0.1
+  flutter_image_compress: ^2.5.1
+  firebase_ai: ^2.3.0
+  cached_network_image: ^3.4.1
 dev_dependencies:
   flutter_test:
     sdk: flutter
@@ -68,6 +73,7 @@ flutter:
   uses-material-design: true
   assets:
     - assets/Images/
+    - assets/sounds/
 
 # Native splash screen configuration (fast, color-only)
 flutter_native_splash:

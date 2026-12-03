@@ -38,6 +38,12 @@ class Formatters {
     return fmt.format(dateTime);
   }
 
+  /// Format Time only
+  static String formatTime(DateTime dateTime, {String? locale}) {
+    final fmt = DateFormat.jm(locale);
+    return fmt.format(dateTime);
+  }
+
   /// Format relative time (e.g., "2 hours ago", "Just now")
   static String formatRelativeTime(DateTime dateTime) {
     final now = DateTime.now();

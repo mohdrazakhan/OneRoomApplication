@@ -1,4 +1,4 @@
-// lib/Models/personal_expense.dart
+// lib/models/personal_expense.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 class PersonalExpense {

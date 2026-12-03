@@ -54,8 +54,32 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
     });
 
     try {
-      final roomCode = _roomCodeController.text.trim();
-      final roomData = await _firestoreService.getRoomById(roomCode);
+      var roomCode = _roomCodeController.text.trim();
+      final uri = Uri.tryParse(roomCode);
+      if (uri != null &&
+          uri.pathSegments.isNotEmpty &&
+          (uri.host.contains('oneroom.living') || uri.scheme == 'oneroom') &&
+          uri.pathSegments.contains('join') &&
+          uri.pathSegments.last != 'join') {
+        roomCode = uri.pathSegments.last;
+        _roomCodeController.text = roomCode;
+      }
+
+      if (roomCode.contains('/')) {
+        setState(() {
+          _errorMessage = 'Invalid room code. Please check and try again.';
+          _isLoading = false;
+        });
+        return;
+      }
+
+      // Try lookup by direct room document ID first
+      var roomData = await _firestoreService.getRoomById(roomCode);
+
+      // If not found by ID, try lookup by 6-character joinCode
+      if (roomData == null && roomCode.isNotEmpty) {
+        roomData = await _firestoreService.findRoomByJoinCode(roomCode);
+      }
 
       if (!mounted) return;
 
@@ -103,7 +127,7 @@ class _JoinRoomScreenState extends State<JoinRoomScreen> {
       // Handle full URL from deep links
       final uri = Uri.tryParse(result);
       if (uri != null && uri.pathSegments.isNotEmpty) {
-        if (uri.host == 'oneroom.living' || uri.scheme == 'oneroom') {
+        if (uri.host.contains('oneroom.living') || uri.scheme == 'oneroom') {
           if (uri.pathSegments.contains('join') &&
               uri.pathSegments.last != 'join') {
             roomId = uri.pathSegments.last;
@@ -574,6 +598,9 @@ class _QRScannerScreenState extends State<QRScannerScreen> {
     try {
       final XFile? image = await _imagePicker.pickImage(
         source: ImageSource.gallery,
+        maxWidth: 1024,
+        maxHeight: 1024,
+        imageQuality: 80,
       );
 
       if (image == null || !mounted) return;

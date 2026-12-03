@@ -1,5 +1,27 @@
-// import 'dart:io'; // Removed for web support
+import 'package:cached_network_image/cached_network_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_cache_manager/flutter_cache_manager.dart';
+
+/// Shared disk cache for all network images (30-day retention, up to 500 images).
+class OneRoomImageCache {
+  static final CacheManager instance = CacheManager(
+    Config(
+      'oneroom_image_cache',
+      stalePeriod: const Duration(days: 30),
+      maxNrOfCacheObjects: 500,
+    ),
+  );
+}
+
+/// Returns a disk-cached [ImageProvider] for avatars / decorations.
+ImageProvider cachedImageProvider(String url) {
+  if (kIsWeb) return NetworkImage(url);
+  return CachedNetworkImageProvider(
+    url,
+    cacheManager: OneRoomImageCache.instance,
+  );
+}
 
 class SafeWebImage extends StatefulWidget {
   final String url;
@@ -65,14 +87,50 @@ class _SafeWebImageState extends State<SafeWebImage> {
       return const SizedBox.shrink();
     }
 
-    // URL is verified, safe to use Image.network
-    return Image.network(
-      widget.url,
+    // Decode images at display size (2x for retina) to save RAM on low-end phones.
+    final int? memCacheWidth =
+        (widget.width != null && widget.width!.isFinite && widget.width! > 0)
+        ? (widget.width! * 2).round()
+        : null;
+    final int? memCacheHeight =
+        (widget.height != null &&
+            widget.height!.isFinite &&
+            widget.height! > 0)
+        ? (widget.height! * 2).round()
+        : null;
+
+    if (kIsWeb) {
+      return Image.network(
+        widget.url,
+        cacheWidth: memCacheWidth,
+        cacheHeight: memCacheHeight,
+        width: widget.width,
+        height: widget.height,
+        fit: widget.fit,
+        errorBuilder: widget.errorBuilder,
+        loadingBuilder: widget.loadingBuilder,
+      );
+    }
+
+    return CachedNetworkImage(
+      imageUrl: widget.url,
+      cacheManager: OneRoomImageCache.instance,
+      memCacheWidth: memCacheWidth,
+      memCacheHeight: memCacheHeight,
       width: widget.width,
       height: widget.height,
       fit: widget.fit,
-      errorBuilder: widget.errorBuilder,
-      loadingBuilder: widget.loadingBuilder,
+      errorWidget: widget.errorBuilder != null
+          ? (context, url, error) =>
+              widget.errorBuilder!(context, error, null)
+          : null,
+      placeholder: widget.loadingBuilder != null
+          ? (context, url) => widget.loadingBuilder!(
+                context,
+                const SizedBox.shrink(),
+                null,
+              )
+          : null,
     );
   }
 }

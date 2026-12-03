@@ -1,4 +1,4 @@
-// lib/Models/room_notification.dart
+// lib/models/room_notification.dart
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 enum NotificationType {
